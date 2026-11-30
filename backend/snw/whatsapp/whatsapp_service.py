@@ -2235,7 +2235,7 @@ class WhatsAppService:
                     # El propio paciente se retracta: se libera el bloqueo.
                     (f"UPDATE {p['tabla']} SET opt_out_explicito = 0 WHERE {match}", (p["id"], telefono)),
                     (f"UPDATE {p['tabla']} SET interes_plantilla_clave = %s, interes_fecha = NOW() WHERE {match}",
-                     (clave_oferta, telefono)),
+                     (clave_oferta, p["id"], telefono)),
                 ):
                     try:
                         cur.execute(sql, params)
