@@ -10217,6 +10217,70 @@ async def _loop_retencion_datos() -> None:
             espera = await asyncio.to_thread(retencion_datos.segundos_hasta_limpieza_diaria)
 
 
+def _recuperar_intereses_envio_265() -> None:
+    """Recuperación puntual de la campaña SMPT del 30 de noviembre de 2026."""
+    try:
+        with conectar() as conn, conn.cursor() as cur:
+            cur.execute(
+                "SELECT l.id, cm.mensaje_id, cm.telefono_paciente, cm.tipo, cm.accion_boton, cm.texto"
+                " FROM envios e JOIN log_envios l ON l.envio_id=e.id"
+                " JOIN whatsapp_conversaciones_mensajes cm ON cm.wa_phone_id=l.wa_phone_id"
+                " AND cm.telefono_paciente=l.numero_telefono AND cm.recibido>=l.fecha_hora"
+                " WHERE e.id=265 AND e.centro_codigo='SMPT' AND e.area_id=52"
+                " AND e.fecha_hora>='2026-11-30' AND e.fecha_hora<'2026-12-01'"
+                " AND cm.centro_codigo='SMPT' AND l.estado_envio='enviado'"
+                " AND l.whatsapp_message_id IS NOT NULL"
+                " AND cm.recibido>NOW()-INTERVAL 24 HOUR AND cm.recibido<=NOW()"
+                " AND NOT EXISTS (SELECT 1 FROM log_envios otra WHERE otra.numero_telefono=l.numero_telefono"
+                " AND otra.wa_phone_id=l.wa_phone_id AND otra.id>l.id AND otra.envio_id IS NOT NULL"
+                " AND otra.estado_envio='enviado')"
+                " ORDER BY cm.recibido, cm.mensaje_id"
+            )
+            mensajes = cur.fetchall()
+        interesados = {}
+        for m in mensajes:
+            tel = m["telefono_paciente"]
+            accion, texto = m["accion_boton"], m["texto"] or ""
+            if (accion in ("baja", "desinteres") or WhatsAppService._es_baja(texto)
+                    or whatsapp_service.es_mensaje_no_interes(texto)):
+                interesados.pop(tel, None)
+            elif accion == "interes" or (not accion and m["tipo"] in ("text", "button", "interactive")
+                                         and whatsapp_service.es_mensaje_interes(texto)):
+                interesados[tel] = m
+        enviados = 0
+        for tel, m in interesados.items():
+            try:
+                pac, emisor, tabla, referencia = _contexto_callcenter_manual(265, m["id"], "produccion")
+                if emisor["codigo"] != "SMPT":
+                    continue
+                with conectar() as conn, conn.cursor() as cur:
+                    cur.execute("SELECT 1 FROM log_envios WHERE numero_telefono=%s AND wa_phone_id=%s"
+                                " AND id>%s AND plantilla_clave=%s AND estado_envio='enviado' LIMIT 1",
+                                (tel, emisor["phoneNumberId"], m["id"], CALL_CENTER_CLAVE))
+                    if cur.fetchone():
+                        continue
+                clave = uuid.uuid5(uuid.NAMESPACE_URL, f"snw:smpt:interes:265:{tel}")
+                if not _reservar_respuesta_manual(clave, m["id"], m["mensaje_id"], "interes",
+                                                  "SMPT", "recuperacion_265"):
+                    continue
+                resultado = _despachar_call_center(pac, "produccion", tabla=tabla, emisor_forzado=emisor,
+                                                    referencia=referencia, propagar_incierto=True)
+                _terminar_respuesta_manual(clave, "aceptado" if resultado["ok"] else "error",
+                                          resultado.get("message_id"))
+                if resultado["ok"]:
+                    enviados += 1
+                else:
+                    log_error(f"recuperación 265: botón no aceptado para registro {m['id']}")
+            except HTTPException as exc:
+                print(f"[RECUPERACIÓN 265] Registro {m['id']} omitido: {exc.detail}", flush=True)
+            except Exception as exc:
+                log_error(f"recuperación 265: revisar registro {m['id']}", exc, solo_tipo=True)
+        print(f"[RECUPERACIÓN 265] Interesados encontrados: {len(interesados)}. Botones aceptados: {enviados}.",
+              flush=True)
+    except Exception as exc:
+        log_error("recuperación de interesados del envío 265", exc, solo_tipo=True)
+
+
 @app.on_event("startup")
 async def _arrancar_scheduler_programados() -> None:
     instalar_registro_errores()
@@ -10226,6 +10290,10 @@ async def _arrancar_scheduler_programados() -> None:
     # sincronización de Reservo; varias instancias se coordinan en MySQL.
     await asyncio.to_thread(asegurar_tabla_supresion)
     await asyncio.to_thread(migrar_huellas_baja_existentes)
+    from zoneinfo import ZoneInfo
+    hoy = datetime.datetime.now(ZoneInfo("America/Santiago")).date()
+    if datetime.date(2026, 11, 30) <= hoy <= datetime.date(2026, 12, 1):
+        asyncio.create_task(asyncio.to_thread(_recuperar_intereses_envio_265))
     try:
         await asyncio.to_thread(retencion_datos.asegurar_esquema)
     except Exception as exc:
