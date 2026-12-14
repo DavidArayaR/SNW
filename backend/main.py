@@ -97,7 +97,7 @@ from snw.pacientes.telefono import normalizar_telefono
 from snw.pacientes import servicio_areas, sincronizar_estados
 from snw.reagendamiento import paciente_reagendar
 from snw.reagendamiento import reagendar_batches
-from snw.reservo import reservo_pacientes
+from snw.reservo import reservo_pacientes, citas_usuario
 from snw.reservo import recuperacion_pacientes
 from snw.reservo import reservo_bases
 from snw.seguridad import retencion_datos
@@ -6160,6 +6160,18 @@ def listar_configuracion_reservo(sesion: dict = Depends(solo_admin)):
     return _config_reservo_publica(config_all(refresh=True))
 
 
+def exportar_citas_usuario(body: citas_usuario.Solicitud, sesion: dict = Depends(solo_admin)):
+    return citas_usuario.crear(body, sesion["usuario"])
+
+
+def estado_citas_usuario(sesion: dict = Depends(solo_admin)):
+    return citas_usuario.estado(sesion["usuario"])
+
+
+def cancelar_citas_usuario(job_id: int, sesion: dict = Depends(solo_admin)):
+    return citas_usuario.cancelar(job_id, sesion["usuario"])
+
+
 def probar_conexion_reservo(codigo: str, body: ReservoProbarIn | None = None,
                             sesion: dict = Depends(solo_admin)):
     if codigo not in RESERVO_CLINICAS:
@@ -10321,6 +10333,7 @@ async def _arrancar_scheduler_programados() -> None:
             asyncio.create_task(recuperacion_pacientes.loop_trabajos())
             asyncio.create_task(recuperacion_pacientes.loop_revision_contactos())
             asyncio.create_task(recuperacion_pacientes.loop_consultas_tratamientos())
+            asyncio.create_task(citas_usuario.loop_trabajos())
         else:
             print("[RESERVO] Worker inactivo: falta instalar el esquema de Pacientes Reservo.",
                   flush=True)

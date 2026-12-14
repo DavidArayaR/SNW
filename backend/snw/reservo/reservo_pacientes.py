@@ -543,9 +543,14 @@ class ClienteReservo:
 
     def obtener_pagina(self, desde: dt.date, hasta: dt.date, pagina: int = 1) -> dict:
         parametros = {"fecha_inicial": desde.isoformat(), "fecha_final": hasta.isoformat(), "pagina": pagina}
+        return self.consultar_pagina("citas/", parametros)
+
+    def consultar_pagina(self, ruta: str, parametros: dict) -> dict:
+        if not re.fullmatch(r"citas/(?:[a-zA-Z0-9_-]+/historial/)?", ruta):
+            raise ReservoError("Ruta de citas no válida.")
         for intento in range(MAX_REINTENTOS + 1):
             try:
-                respuesta = self._cliente.get("citas/", params=parametros)
+                respuesta = self._cliente.get(ruta, params=parametros)
             except httpx.TimeoutException as exc:
                 if intento < MAX_REINTENTOS:
                     self._sleeper(min(2 ** intento, 4))

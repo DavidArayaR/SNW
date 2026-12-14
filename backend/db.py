@@ -673,6 +673,8 @@ def asegurar_tabla_config() -> None:
             _configurar_tablas_reservo(cur)
             from snw.reservo.recuperacion_pacientes import configurar_tablas as _configurar_recuperacion
             _configurar_recuperacion(cur)
+            from snw.reservo import citas_usuario
+            citas_usuario.configurar_tablas(cur)
             cur.execute(
                 "CREATE TABLE IF NOT EXISTS reagendar_lotes ("
                 " id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,"

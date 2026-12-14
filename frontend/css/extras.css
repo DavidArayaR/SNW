@@ -2,12 +2,24 @@
 .extras-layout[hidden], .extras-dialog [hidden], .extras-layout [hidden] { display: none; }
 [data-pagina="extras"] .app-topbar__titulo, .extras-body h2, .extras-dialog h2 { margin: 0; }
 .app-topbar .extras-tabs {
-  --msg-indicador-ancho: calc(100% - 8px);
+  --msg-indicador-ancho: 50%;
   margin-inline-start: 0;
   background: var(--surface-2);
   border-color: var(--borde);
 }
 .app-topbar .extras-tabs::before { background: var(--btn-primary-bg); box-shadow: none; }
+.app-topbar .extras-tabs .msg-tab:not(.activo) { color: var(--texto); }
+#formCitas { display: grid; gap: 1rem; padding-bottom: 1.2rem; border-bottom: 1px solid var(--borde); }
+#formCitas .field { min-width: 0; margin: 0; }
+#formCitas input, #formCitas select { width: 100%; min-width: 0; }
+#panelCitas h3 { margin: 0; font-size: 1.05rem; }
+#listaCitas th { overflow-wrap: anywhere; max-width: 17rem; }
+#listaCitas small { display: block; color: var(--texto-suave); font-weight: 400; }
+#listaCitas [data-error="true"] { color: var(--danger-fg); }
+@media (max-width: 600px) {
+  .app-topbar .extras-tabs .msg-tab { padding: 8px 7px; font-size: .76rem; }
+  .app-topbar .extras-tabs { max-width: 100%; overflow-x: auto; }
+}
 .app-topbar .extras-tabs .msg-tab.activo,
 .app-topbar .extras-tabs .msg-tab.activo:hover { color: var(--btn-primary-fg); }
 .app-topbar .extras-tabs .msg-tab:focus-visible { outline: 2px solid currentColor; outline-offset: -3px; }

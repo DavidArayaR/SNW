@@ -30,8 +30,8 @@
     temporizadorToast = setTimeout(() => actual.classList.remove("visible"), tipo === "error" ? 8000 : 4000);
   }
 
-  async function pedir(ruta = "", metodo = "GET", cuerpo) {
-    const respuesta = await fetch(api + ruta, {
+  async function pedir(ruta = "", metodo = "GET", cuerpo, base = api) {
+    const respuesta = await fetch(base + ruta, {
       method: metodo,
       headers: { Authorization: `Bearer ${localStorage.getItem("snw_token")}`, "Content-Type": "application/json" },
       body: cuerpo === undefined ? undefined : JSON.stringify(cuerpo),
@@ -48,6 +48,134 @@
   function fecha(iso) {
     return iso ? iso.slice(0, 10).split("-").reverse().join("-") : "—";
   }
+
+  const tabs = [...document.querySelectorAll(".extras-tabs .msg-tab")];
+  const apiCitas = "/api/extras/citas-usuario";
+  const estados = { PENDIENTE: "En cola", BUSCANDO: "Buscando citas", PREPARANDO: "Validando contactos",
+    PUBLICANDO: "Publicando", ERROR: "Error", COMPLETADA: "Completada", CANCELADA: "Cancelada" };
+  let sondeo, versionCitas = 0, iniciando = false, recientes = [];
+
+  function ofrecerUsuarioAnterior() {
+    const anterior = recientes.find(j => j.clinica === $("citasClinica").value);
+    const boton = $("citasReutilizar");
+    boton.hidden = !anterior;
+    if (!anterior) return;
+    boton.textContent = "Usar último UUID · …" + anterior.autor.slice(-8);
+    boton.onclick = () => { $("citasAutor").value = anterior.autor; };
+  }
+  $("citasClinica").onchange = () => {
+    $("citasAutor").value = "";
+    ofrecerUsuarioAnterior();
+  };
+
+  function posicionarTab() {
+    const tab = tabs.find(t => t.classList.contains("activo"));
+    tab.parentElement.style.setProperty("--msg-indicador-x", tab.offsetLeft + "px");
+    tab.parentElement.style.setProperty("--msg-indicador-ancho", tab.offsetWidth + "px");
+  }
+  function mostrarTab(tab) {
+    const anterior = tabs.findIndex(t => t.classList.contains("activo"));
+    for (const t of tabs) {
+      t.classList.toggle("activo", t === tab);
+      t.setAttribute("aria-selected", String(t === tab));
+      t.tabIndex = t === tab ? 0 : -1;
+      $(t.getAttribute("aria-controls")).hidden = t !== tab;
+    }
+    posicionarTab();
+    if (tabs[anterior] !== tab && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      $(tab.getAttribute("aria-controls")).animate([
+        { opacity: 0, transform: `translateX(${anterior ? -18 : 18}px)` },
+        { opacity: 1, transform: "translateX(0)" },
+      ], { duration: 200 });
+    }
+    clearTimeout(sondeo);
+    if (tab === $("tabCitas")) cargarCitas();
+  }
+  tabs.forEach((tab, i) => {
+    tab.onclick = () => mostrarTab(tab);
+    tab.onkeydown = e => {
+      if (!["ArrowRight", "ArrowLeft"].includes(e.key)) return;
+      e.preventDefault();
+      const destino = tabs[(i + (e.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length];
+      destino.focus();
+      mostrarTab(destino);
+    };
+  });
+  window.addEventListener("resize", posicionarTab);
+  posicionarTab();
+
+  function filaCitas(j) {
+    const celda = (titulo, dato) => `<td><span class="extras-etiqueta-movil">${titulo}</span>${escapar(dato)}</td>`;
+    const accion = j.area_id ? `<a class="btn btn--ghost" href="pacientes.html?base_reservo=${Number(j.base_id)}">Abrir base</a>`
+      : j.activa && !j.base_id ? `<button type="button" class="btn btn--ghost" data-cancelar-citas="${Number(j.id)}">Cancelar</button>` : "—";
+    const estado = j.estado === "COMPLETADA" && !j.base_id ? "Sin contactos válidos" : estados[j.estado];
+    return `<tr><th scope="row">${escapar(j.base_nombre || j.nombre)}
+        <small>${escapar(j.clinica)} · ${fecha(j.desde)} — ${fecha(j.hasta)}</small>
+        <small>UUID …${escapar(j.autor.slice(-8))}</small></th>
+      <td><span class="extras-etiqueta-movil">Estado</span>${escapar(estado)}
+        ${j.error ? `<small data-error="true">${escapar(j.error)}</small>` : ""}</td>
+      ${celda("Revisadas", j.revisadas)}${celda("Del usuario", j.coincidencias)}
+      ${celda("Sin autor verificable", j.sin_autor)}${celda("Contactos", j.activa && !j.base_id ? "—" : j.contactos)}
+      <td class="extras-fila-acciones">${accion}</td></tr>`;
+  }
+
+  async function cargarCitas() {
+    clearTimeout(sondeo);
+    const version = ++versionCitas;
+    const boton = $("crearBaseCitas");
+    try {
+      if ($("citasClinica").options.length === 1) {
+        const { clinicas } = await pedir("/api/reservo/configuracion", "GET", undefined, "");
+        if (version !== versionCitas) return;
+        for (const c of clinicas) {
+          const opcion = new Option(c.nombre + (c.token_disponible ? "" : " · sin token"), c.codigo);
+          opcion.disabled = !c.token_disponible;
+          $("citasClinica").add(opcion);
+        }
+      }
+      const { items } = await pedir(apiCitas, "GET", undefined, "");
+      if (version !== versionCitas) return;
+      recientes = items;
+      ofrecerUsuarioAnterior();
+      $("listaCitas").innerHTML = items.map(filaCitas).join("") ||
+        '<tr class="extras-vacio"><td colspan="7">Aún no has creado bases por usuario.</td></tr>';
+      const activa = items.some(j => j.activa);
+      boton.disabled = activa || iniciando;
+      mensaje("estadoCitas", activa ? "La búsqueda continúa en segundo plano. Puedes salir de esta página." : "");
+      if (activa && !$("panelCitas").hidden) sondeo = setTimeout(cargarCitas, 5000);
+    } catch (error) {
+      if (version === versionCitas) mensaje("estadoCitas", error.message, true);
+    }
+  }
+  $("actualizarCitas").onclick = cargarCitas;
+  $("citasDesde").onchange = () => { $("citasHasta").min = $("citasDesde").value; };
+  $("formCitas").onsubmit = async e => {
+    e.preventDefault();
+    if (iniciando || $("crearBaseCitas").disabled) return;
+    const autor = $("citasAutor").value.trim();
+    if (!/^[a-zA-Z0-9_-]{1,128}$/.test(autor)) {
+      mensaje("estadoCitas", "Revisa el UUID del usuario.", true);
+      return;
+    }
+    iniciando = $("crearBaseCitas").disabled = true;
+    try {
+      await pedir(apiCitas, "POST", { clinica: $("citasClinica").value, autor,
+        desde: $("citasDesde").value, hasta: $("citasHasta").value, nombre: $("citasNombre").value.trim() }, "");
+    } catch (error) {
+      mostrarResultadoPrueba(error.message, "error");
+    } finally {
+      iniciando = false;
+      await cargarCitas();
+    }
+  };
+  $("listaCitas").onclick = async e => {
+    const btn = e.target.closest("[data-cancelar-citas]");
+    if (!btn || !confirm("¿Cancelar la búsqueda sin crear la base?")) return;
+    btn.disabled = true;
+    try { await pedir(apiCitas + "/" + btn.dataset.cancelarCitas, "DELETE", undefined, ""); }
+    catch (error) { mostrarResultadoPrueba(error.message, "error"); }
+    await cargarCitas();
+  };
 
   function telefonoVisible(telefono) {
     return (telefono || "").replace(/^\+56(?=[0-9]{9}$)/, "+56 ");

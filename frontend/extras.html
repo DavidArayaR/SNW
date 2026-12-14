@@ -13,7 +13,7 @@
   <link rel="stylesheet" href="css/layout.css?v=navcolor1">
   <link rel="stylesheet" href="css/refinamiento.css?v=merge-frontend1">
   <link rel="stylesheet" href="css/estilo-nuevo.css?v=ui-unslop1">
-  <link rel="stylesheet" href="css/extras.css?v=prepago-topbar1">
+  <link rel="stylesheet" href="css/extras.css?v=citas-usuario1">
   <script src="js/tema.js?v=scrollbar1"></script>
 </head>
 <body data-pagina="extras">
@@ -29,6 +29,8 @@
         <div class="msg-tabs extras-tabs" role="tablist" aria-label="Utilidades">
           <button class="msg-tab activo" type="button" role="tab" id="tabPrepago"
                   aria-selected="true" aria-controls="panelPrepago">Recordatorio prepago</button>
+          <button class="msg-tab" type="button" role="tab" id="tabCitas"
+                  aria-selected="false" aria-controls="panelCitas" tabindex="-1">Citas por usuario</button>
         </div>
       </header>
       <main class="layout layout--ancho extras-layout" id="extras" hidden>
@@ -90,6 +92,46 @@
               </table>
             </section>
           </div>
+          <div class="extras-body" role="tabpanel" id="panelCitas" aria-labelledby="tabCitas" hidden>
+            <div class="extras-heading">
+              <div>
+                <h2>Crear base desde Reservo</h2>
+                <p>Incluye las citas creadas por el usuario en el período consultado, aunque otra persona las haya modificado. Se consideran todos los estados.</p>
+              </div>
+            </div>
+            <form id="formCitas">
+              <div class="extras-form-grid">
+                <div class="field"><label for="citasClinica">Clínica</label>
+                  <select id="citasClinica" required><option value="">Elige una clínica</option></select></div>
+                <div class="field"><label for="citasDesde">Desde</label><input id="citasDesde" type="date" required></div>
+                <div class="field"><label for="citasHasta">Hasta</label><input id="citasHasta" type="date" required></div>
+              </div>
+              <div class="extras-form-grid">
+                <div class="field"><label for="citasAutor">UUID del usuario que agendó</label>
+                  <input id="citasAutor" type="text" required maxlength="128" autocomplete="off" placeholder="Pega el UUID del usuario de Reservo">
+                  <button type="button" class="btn btn--ghost" id="citasReutilizar" hidden></button></div>
+                <div class="field"><label for="citasNombre">Nombre de la base</label>
+                  <input id="citasNombre" type="text" required maxlength="100" placeholder="Ej. citas_francisca">
+                  <small class="field__hint">SNW añade la clínica, el mes inicial y el año.</small></div>
+              </div>
+              <div class="extras-heading">
+                <p>Un contacto por teléfono chileno válido. Se excluyen bajas y eliminaciones. No se envían mensajes.</p>
+                <button id="crearBaseCitas" type="submit" class="btn btn--primary" disabled>Buscar y crear base</button>
+              </div>
+            </form>
+            <p id="estadoCitas" class="extras-status" role="status"></p>
+            <div class="extras-heading">
+              <h3>Mis últimas exportaciones</h3>
+              <button type="button" class="btn btn--ghost" id="actualizarCitas">Actualizar</button>
+            </div>
+            <div class="tabla-wrap">
+              <table class="extras-tabla">
+                <thead><tr><th>Base y período</th><th>Estado</th><th>Revisadas</th><th>Del usuario</th>
+                  <th>Sin autor verificable</th><th>Contactos</th><th>Acción</th></tr></thead>
+                <tbody id="listaCitas"></tbody>
+              </table>
+            </div>
+          </div>
         </section>
       </main>
     </div>
@@ -105,6 +147,6 @@
     <div class="toast extras-toast" id="toastModal" role="status" aria-atomic="true"></div>
   </dialog>
   <script src="js/layout.js?v=reservo-nav2"></script>
-  <script src="js/extras.js?v=telefono-prepago-visible1"></script>
+  <script src="js/extras.js?v=citas-usuario1"></script>
 </body>
 </html>
