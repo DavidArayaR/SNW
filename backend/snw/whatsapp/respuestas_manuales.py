@@ -102,9 +102,9 @@ def motivo_respuesta_automatica(texto, catalogo):
                 "SOLICITA_INFORMACION")
 
 
-def contexto_original(texto, tipo=None):
+def contexto_original(texto, tipo=None, transcripcion=None):
     if tipo == "audio":
-        return "[El paciente envió un audio.]"
+        return (transcripcion or "").strip() or "[El paciente envió un audio.]"
     return texto if texto and texto.strip() else "[El paciente envió un mensaje sin texto.]"
 
 

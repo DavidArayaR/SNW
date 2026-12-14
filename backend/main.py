@@ -11323,7 +11323,7 @@ def _entrada_respuesta_manual(mensaje_id, telefono, emisor, ambiente, *, pacient
                 (int(mensaje_id), wa_id, telefono, *((paciente_id,) if tabla_comun else ()), *args_tabla),
             )
         else:
-            sql = ("SELECT cm.texto, cm.tipo FROM whatsapp_conversaciones_mensajes cm"
+            sql = ("SELECT cm.texto, cm.tipo, cm.audio_transcripcion FROM whatsapp_conversaciones_mensajes cm"
                    " WHERE BINARY cm.mensaje_id=BINARY %s AND BINARY cm.wa_phone_id=BINARY %s"
                    " AND cm.telefono_paciente=%s")
             args = (mensaje_id, wa_id, telefono)
@@ -11340,7 +11340,8 @@ def _entrada_respuesta_manual(mensaje_id, telefono, emisor, ambiente, *, pacient
         entrada = cur.fetchone()
     if not entrada:
         raise HTTPException(404, detail="Mensaje entrante no encontrado en esta conversación y clínica.")
-    return respuestas_manuales.contexto_original(entrada.get("texto"), entrada.get("tipo"))
+    return respuestas_manuales.contexto_original(
+        entrada.get("texto"), entrada.get("tipo"), entrada.get("audio_transcripcion"))
 
 
 def _vista_respuesta_manual(envio_id, registro_id, mensaje_id, categoria, ambiente, sesion):

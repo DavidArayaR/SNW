@@ -988,7 +988,7 @@ function abrirCallCenterManual(vista, mensaje, boton) {
   ccTexto.readOnly = ccPreparado.readOnly = false;
   $("#callCenterManualTitulo").textContent = "Responder al paciente";
   $("#callCenterManualContexto").textContent = objetivo.paciente;
-  $("#callCenterManualOriginal").textContent = mensaje.texto || "Mensaje sin texto";
+  $("#callCenterManualOriginal").textContent = mensaje.transcripcion || mensaje.texto || "Mensaje sin texto";
   $("#modalCallCenterManual").hidden = false;
   ccOpciones.querySelector("input").focus();
   cargarVistaCallCenter(objetivo);
@@ -1146,9 +1146,10 @@ function renderMensajes(data) {
         `</div>` : "";
       const emisorCoincide = respuestaManual?.reagendamiento || respuestaManual?.es_reservo
         || (m.emisor_id && m.emisor_id === respuestaManual?.emisor_respuesta);
+      const requiereTranscripcion = m.tipo === "audio" && !m.transcripcion && m.puede_transcribir;
       const responder = m.direccion === "entrante" && respuestaManual?.puede_enviar_callcenter && emisorCoincide
         ? `<button type="button" class="btn btn--sm btn--ghost msg-responder" data-responder="${escaparHtml(String(m.id))}">` +
-          '<i class="fa-solid fa-reply" aria-hidden="true"></i> Responder</button>' : "";
+          `<i class="fa-solid fa-reply" aria-hidden="true"></i> ${requiereTranscripcion ? "Transcribir y responder" : "Responder"}</button>` : "";
       return `<div class="msg-burbuja msg-burbuja--${m.direccion}${m.interes ? " msg-burbuja--interes" : ""}">` +
         `<div class="msg-texto">${escaparHtml(texto)}</div>` +
         (m.tipo === "audio" ? `<div class="msg-audio">` +
@@ -1184,22 +1185,27 @@ const ETIQUETAS_MENSAJE = {
 let mensajesVistaActual = null;
 const guardandoEtiquetas = new Set();
 
-$("#msgHilo").addEventListener("click", event => {
-  const boton = event.target.closest("[data-responder]");
-  const vista = mensajesVistaActual;
-  if (!boton || !vista?.respuestaManual) return;
-  const mensaje = vista.mensajes.find(m => m.direccion === "entrante" && String(m.id) === boton.dataset.responder);
-  if (mensaje) abrirCallCenterManual(vista, mensaje, boton);
-});
-
 $("#msgHilo").addEventListener("click", async event => {
-  const boton = event.target.closest("[data-transcribir-audio]");
+  const boton = event.target.closest("[data-transcribir-audio], [data-responder]");
   const vista = mensajesVistaActual;
-  if (!boton || boton.disabled || !vista?.audio_url) return;
-  boton.disabled = true;
-  boton.textContent = "Transcribiendo…";
-  const estado = boton.closest(".msg-audio").querySelector("[data-audio-estado]");
-  const mensajeId = decodeURIComponent(boton.dataset.transcribirAudio);
+  if (!boton || boton.disabled || !vista) return;
+  const responder = boton.hasAttribute("data-responder");
+  if (responder && !vista.respuestaManual) return;
+  const mensajeId = responder ? boton.dataset.responder : decodeURIComponent(boton.dataset.transcribirAudio);
+  const mensaje = vista.mensajes.find(m => m.direccion === "entrante" && String(m.id) === mensajeId);
+  if (!mensaje) return;
+  if (mensaje.tipo !== "audio" || mensaje.transcripcion || !mensaje.puede_transcribir) {
+    if (responder) abrirCallCenterManual(vista, mensaje, boton);
+    return;
+  }
+  const burbuja = boton.closest(".msg-burbuja");
+  const estado = burbuja.querySelector("[data-audio-estado]");
+  if (!vista.audio_url) {
+    estado.textContent = "La transcripción no está disponible en esta conversación.";
+    return;
+  }
+  const acciones = burbuja.querySelectorAll("[data-transcribir-audio], [data-responder]");
+  acciones.forEach(b => b.disabled = true);
   estado.textContent = "Descargando y transcribiendo el audio…";
   try {
     const res = await fetch(vista.audio_url, {
@@ -1208,11 +1214,15 @@ $("#msgHilo").addEventListener("click", async event => {
     });
     const datos = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(datos.detail || "No se pudo transcribir el audio.");
-    const mensaje = vista.mensajes.find(m => m.id === mensajeId);
-    if (mensaje) mensaje.transcripcion = datos.texto;
-    if (mensajesVistaActual === vista && !$("#modalMensajes").hidden) renderMensajes(vista);
+    mensaje.transcripcion = datos.texto;
+    if (mensajesVistaActual !== vista || $("#modalMensajes").hidden) return;
+    renderMensajes(vista);
+    if (responder) {
+      const nuevo = [...$("#msgHilo").querySelectorAll("[data-responder]")].find(b => b.dataset.responder === mensajeId);
+      if (nuevo) abrirCallCenterManual(vista, mensaje, nuevo);
+    }
   } catch (error) { estado.textContent = error.message; }
-  finally { boton.disabled = false; boton.textContent = "Transcribir audio"; }
+  finally { acciones.forEach(b => b.disabled = false); }
 });
 
 $("#msgHilo").addEventListener("click", async (event) => {
