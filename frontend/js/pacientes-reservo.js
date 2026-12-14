@@ -618,6 +618,7 @@
     let tratamientosConsultados = false;
     let versionTratamientos = 0;
     let seleccion = null;
+    let codigoSolicitud;
     let secuencia = 0;
     let temporizador;
     const intentos = new Map();
@@ -787,6 +788,7 @@
         const fila = await request(url);
         if (version !== secuencia) return;
         titulo.textContent = `${nombreClinica(fila.clinica_codigo)} · ${periodo(fila)}`;
+        codigoSolicitud = fila.clinica_codigo;
         if (enfocar) titulo.focus();
         const avance = fila.progreso;
         const resumen = `${etiquetas[fila.estado] || fila.estado} · ${criterio(fila)}`
@@ -879,7 +881,65 @@
       }
     });
 
+    function mostrarBases(bases, marcadas = new Set()) {
+      basesComparacion.replaceChildren();
+      if (!bases.length) basesComparacion.textContent = "No hay bases disponibles.";
+      for (const asignada of [true, false]) {
+        const grupo = bases.filter(base => Boolean(base.clinica_codigo) === asignada);
+        if (!grupo.length) continue;
+        const encabezado = document.createElement("strong");
+        encabezado.textContent = `${asignada ? nombreClinica(codigoSolicitud) : "Sin clínica asignada"} (${grupo.length})`;
+        basesComparacion.append(encabezado);
+        for (const base of grupo) {
+          const fila = document.createElement("div");
+          fila.className = "reservo-base-comparable";
+          const etiqueta = document.createElement("label");
+          etiqueta.className = "reservo-tratamiento";
+          const opcion = document.createElement("input");
+          opcion.type = "checkbox";
+          opcion.value = base.id;
+          opcion.checked = marcadas.has(opcion.value);
+          const nombre = document.createElement("span");
+          nombre.textContent = base.nombre;
+          etiqueta.append(opcion, nombre);
+          fila.append(etiqueta);
+          if (!asignada) {
+            const boton = document.createElement("button");
+            boton.type = "button";
+            boton.className = "btn btn--ghost";
+            boton.textContent = `Asignar a ${codigoSolicitud}`;
+            boton.addEventListener("click", () => mostrarConfirmacion(boton, {
+              titulo: "Asignar clínica",
+              mensaje: `«${base.nombre}» se incluirá en las comparaciones de ${nombreClinica(codigoSolicitud)} y dejará de aparecer en las demás clínicas.`,
+              accion: "Asignar clínica",
+              confirmarAccion: async () => {
+                cerrarConfirmacion();
+                if (!boton.isConnected || comparacion.disabled || panelBasesComparacion.hidden) return;
+                const version = secuencia;
+                comparacion.disabled = revisar.disabled = true;
+                try {
+                  const resultado = await request(`${ruta}/solicitudes/${encodeURIComponent(seleccion)}/bases-comparacion/${base.id}/clinica`, { method: "PUT" });
+                  if (version !== secuencia) return;
+                  base.clinica_codigo = resultado.clinica_codigo;
+                  mostrarBases(bases, new Set([...basesComparacion.querySelectorAll("input:checked")].map(i => i.value)));
+                  avisar("Clínica asignada a la base.", "success");
+                } catch (error) {
+                  if (version === secuencia) avisar(error.message, "error");
+                } finally {
+                  if (version === secuencia) comparacion.disabled = revisar.disabled = false;
+                }
+              },
+            }));
+            fila.append(boton);
+          }
+          basesComparacion.append(fila);
+        }
+      }
+    }
+
+    let cargaBases = 0;
     modoComparacion.addEventListener("change", async () => {
+      const carga = ++cargaBases;
       coincidencias.replaceChildren();
       publicar.hidden = true;
       panelBasesComparacion.hidden = modoComparacion.value !== "seleccion";
@@ -888,20 +948,10 @@
       basesComparacion.textContent = "Cargando bases…";
       try {
         const bases = await request(`${ruta}/solicitudes/${encodeURIComponent(seleccion)}/bases-comparacion`);
-        if (version !== secuencia || modoComparacion.value !== "seleccion") return;
-        basesComparacion.replaceChildren();
-        if (!bases.length) basesComparacion.textContent = "No hay bases disponibles.";
-        for (const base of bases) {
-          const etiqueta = document.createElement("label");
-          etiqueta.className = "reservo-tratamiento";
-          const opcion = document.createElement("input");
-          opcion.type = "checkbox";
-          opcion.value = base.id;
-          etiqueta.append(opcion, ` ${base.nombre} · ${base.clinica_codigo ? nombreClinica(base.clinica_codigo) : "Sin clínica asignada"}`);
-          basesComparacion.append(etiqueta);
-        }
+        if (version !== secuencia || carga !== cargaBases) return;
+        mostrarBases(bases);
       } catch (error) {
-        if (version === secuencia && modoComparacion.value === "seleccion") basesComparacion.textContent = error.message;
+        if (version === secuencia && carga === cargaBases) basesComparacion.textContent = error.message;
       }
     });
     basesComparacion.addEventListener("change", () => {

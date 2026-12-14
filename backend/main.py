@@ -6121,6 +6121,12 @@ def listar_bases_comparacion_recuperacion(solicitud_id: str, sesion: dict = Depe
     return recuperacion_pacientes.listar_bases_comparacion(sesion["usuario"], solicitud_id)
 
 
+def asignar_clinica_comparacion(solicitud_id: str, base_id: int, sesion: dict = Depends(solo_admin)):
+    base = recuperacion_pacientes.asignar_clinica_base(sesion["usuario"], solicitud_id, base_id)
+    auditoria_registrar(sesion["usuario"], "recuperacion_asignar_clinica", f"{base_id}: {base['clinica_codigo']}")
+    return base
+
+
 def consultar_tratamientos_recuperacion(body: recuperacion_pacientes.ConsultaTratamientosIn,
                                        sesion: dict = Depends(solo_admin)):
     return recuperacion_pacientes.registrar_consulta_tratamientos(sesion["usuario"], body)

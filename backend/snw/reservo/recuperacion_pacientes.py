@@ -58,6 +58,12 @@ class ComparacionBasesIn(BaseModel):
 
 
 def configurar_tablas(cur):
+    # Los identificadores negativos corresponden a Producción y Desarrollo.
+    cur.execute(
+        "CREATE TABLE IF NOT EXISTS recuperacion_clinicas_bases ("
+        " base_id BIGINT NOT NULL, tabla VARCHAR(64) NOT NULL, clinica_codigo VARCHAR(32) NOT NULL,"
+        " PRIMARY KEY (base_id,tabla)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
+    )
     cur.execute("SHOW COLUMNS FROM reservo_bases_contacto LIKE 'sync_job_id'")
     if cur.fetchone()["Null"] == "NO":
         cur.execute("ALTER TABLE reservo_bases_contacto MODIFY sync_job_id BIGINT UNSIGNED NULL")
@@ -476,26 +482,59 @@ def _bases_comparables(cur):
         " WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ('pacientes_prod','pacientes_dev')"
     )
     presentes = {fila["tabla"] for fila in cur.fetchall()}
-    return bases + [
+    bases += [
         {"id": id_base, "nombre_visible": nombre, "nombre_tabla_base": tabla, "clinica_codigo": None}
         for id_base, nombre, tabla in ((-1, "Producción", "pacientes_prod"), (-2, "Desarrollo", "pacientes_dev"))
         if tabla in presentes
     ]
+    cur.execute("SELECT base_id,tabla,clinica_codigo FROM recuperacion_clinicas_bases")
+    asignaciones = {(f["base_id"], f["tabla"]): f["clinica_codigo"] for f in cur.fetchall()}
+    for base in bases:
+        if not (base["clinica_codigo"] or "").strip():
+            base["clinica_codigo"] = asignaciones.get((base["id"], base["nombre_tabla_base"]))
+    return bases
+
+
+def _bases_disponibles(cur, solicitud):
+    return [b for b in _bases_comparables(cur) if not b["clinica_codigo"]
+            or mismo_centro(b["clinica_codigo"], solicitud["clinica_codigo"])]
 
 
 def listar_bases_comparacion(usuario, solicitud_id):
     with conectar() as conn, conn.cursor() as cur:
-        _solicitud_contactos(cur, usuario, solicitud_id)
+        solicitud = _solicitud_contactos(cur, usuario, solicitud_id)
         return [{"id": b["id"], "nombre": b["nombre_visible"], "clinica_codigo": b["clinica_codigo"]}
-                for b in _bases_comparables(cur)]
+                for b in _bases_disponibles(cur, solicitud)]
+
+
+def asignar_clinica_base(usuario, solicitud_id, base_id):
+    with conectar() as conn, conn.cursor() as cur:
+        solicitud = _solicitud_contactos(cur, usuario, solicitud_id, bloquear=True)
+        codigo = _clinica(solicitud["clinica_codigo"])
+        base = next((b for b in _bases_comparables(cur) if b["id"] == base_id), None)
+        if not base:
+            raise HTTPException(404, detail="La base ya no está disponible.")
+        actual = base["clinica_codigo"]
+        if not actual:
+            clave = (base_id, base["nombre_tabla_base"])
+            # Dos solicitudes de clínicas distintas pueden intentar asignar la misma base.
+            cur.execute("INSERT INTO recuperacion_clinicas_bases (base_id,tabla,clinica_codigo)"
+                        " VALUES (%s,%s,%s) ON DUPLICATE KEY UPDATE base_id=base_id", (*clave, codigo))
+            cur.execute("SELECT clinica_codigo FROM recuperacion_clinicas_bases"
+                        " WHERE base_id=%s AND tabla=%s FOR UPDATE", clave)
+            actual = cur.fetchone()["clinica_codigo"]
+        if not mismo_centro(actual, codigo):
+            raise HTTPException(409, detail="La base ya pertenece a otra clínica. Actualiza la lista.")
+        conn.commit()
+        return {"id": base_id, "clinica_codigo": codigo}
 
 
 def _seleccionar_bases(cur, solicitud, comparacion):
     if comparacion.modo == "ninguna":
         return []
-    bases = _bases_comparables(cur)
+    bases = _bases_disponibles(cur, solicitud)
     if comparacion.modo == "clinica":
-        return [b for b in bases if mismo_centro(b["clinica_codigo"], solicitud["clinica_codigo"])]
+        return [b for b in bases if b["clinica_codigo"]]
     ids = set(comparacion.areas)
     elegidas = [b for b in bases if b["id"] in ids]
     if not ids or len(elegidas) != len(ids):

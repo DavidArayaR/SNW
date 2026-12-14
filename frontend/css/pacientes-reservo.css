@@ -35,6 +35,11 @@
 .reservo-tratamiento[hidden] { display: none; }
 .reservo-tratamiento input { flex: 0 0 auto; width: auto; margin: 0; accent-color: var(--verde-oscuro); }
 .reservo-tratamiento span { overflow-wrap: anywhere; }
+#recuperacionListaBases { grid-template-columns: minmax(0, 1fr); max-height: 22rem; }
+#recuperacionListaBases strong { padding: .4rem .2rem; color: var(--texto); }
+.reservo-base-comparable { display: flex; align-items: stretch; gap: .5rem; flex-wrap: wrap; }
+.reservo-base-comparable label { flex: 1 1 14rem; margin: 0; }
+.reservo-base-comparable .btn { white-space: normal; }
 .reservo-tratamientos--cargando { position: relative; padding-left: 2.35rem; }
 .reservo-tratamientos--cargando::before { content: ""; position: absolute; left: .8rem; top: .8rem; width: .9rem; height: .9rem; border: 2px solid var(--borde); border-top-color: var(--verde-oscuro); border-radius: 50%; animation: reservo-girar .75s linear infinite; }
 @keyframes reservo-girar { to { transform: rotate(360deg); } }
