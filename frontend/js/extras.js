@@ -76,7 +76,7 @@
   $("usuariosReservo").onchange = () => { $("citasAutor").value = $("usuariosReservo").value; };
   $("citasAutor").oninput = () => { $("usuariosReservo").value = ""; };
   const estados = { PENDIENTE: "En cola", BUSCANDO: "Buscando citas", PREPARANDO: "Validando contactos",
-    PUBLICANDO: "Publicando", ERROR: "Error", COMPLETADA: "Completada", CANCELADA: "Cancelada" };
+    LISTA: "Lista para transformar", PUBLICANDO: "Creando base", ERROR: "Error", COMPLETADA: "Completada", CANCELADA: "Cancelada" };
   let sondeo, versionCitas = 0, iniciando = false, recientes = [];
 
   function ofrecerUsuarioAnterior() {
@@ -137,16 +137,21 @@
 
   function filaCitas(j) {
     const celda = (titulo, dato) => `<td><span class="extras-etiqueta-movil">${titulo}</span>${escapar(dato)}</td>`;
+    const convertir = !j.activa && (j.disponibles || (j.base_id && j.estado === "ERROR"));
     const accion = j.area_id ? `<a class="btn btn--ghost" href="pacientes.html?base_reservo=${Number(j.base_id)}">Abrir base</a>`
+      : convertir ? `<button type="button" class="btn btn--primary" data-transformar="${Number(j.id)}"
+          ${recientes.some(item => item.activa) ? "disabled" : ""}>${j.base_id ? "Reintentar publicación" : "Transformar a base de envío"}</button>`
+      : j.estado === "PUBLICANDO" ? "En proceso"
       : j.activa && !j.base_id ? `<button type="button" class="btn btn--ghost" data-cancelar-citas="${Number(j.id)}">Cancelar</button>` : "—";
-    const estado = j.autor && j.estado === "COMPLETADA" && !j.base_id ? "Sin contactos válidos" : estados[j.estado];
+    const estado = j.estado === "LISTA" && !j.disponibles ? "Sin contactos disponibles"
+      : j.autor && j.estado === "COMPLETADA" && !j.base_id ? "Sin contactos válidos" : estados[j.estado];
     return `<tr><th scope="row">${escapar(j.base_nombre || j.nombre)}
         <small>${escapar(j.clinica)} · ${fecha(j.desde)} — ${fecha(j.hasta)}</small>
         ${j.autor ? `<small>UUID …${escapar(j.autor.slice(-8))}</small>` : ""}</th>
       <td><span class="extras-etiqueta-movil">Estado</span>${escapar(estado)}
         ${j.error ? `<small data-error="true">${escapar(j.error)}</small>` : ""}</td>
       ${celda("Revisadas", j.revisadas)}${celda("Resultados", j.coincidencias + (j.autor ? " citas" : " usuarios"))}
-      ${celda("Sin autor verificable", j.sin_autor)}${celda("Contactos", !j.autor || (j.activa && !j.base_id) ? "—" : j.contactos)}
+      ${celda("Sin autor verificable", j.sin_autor)}${celda("Contactos", !j.autor || (j.activa && !j.base_id) ? "—" : j.base_id ? j.contactos : j.disponibles)}
       <td class="extras-fila-acciones">${accion}</td></tr>`;
   }
 
@@ -173,7 +178,7 @@
       const activa = items.some(j => j.activa);
       $("buscarUsuariosReservo").disabled = boton.disabled = activa || iniciando;
       if (!activa) cargarDirectorio();
-      mensaje("estadoCitas", activa ? "La búsqueda continúa en segundo plano. Puedes salir de esta página." : "");
+      mensaje("estadoCitas", activa ? "El proceso continúa en segundo plano. Puedes salir de esta página." : "");
       if (activa && !$("panelCitas").hidden) sondeo = setTimeout(cargarCitas, 5000);
     } catch (error) {
       if (version === versionCitas) mensaje("estadoCitas", error.message, true);
@@ -210,6 +215,16 @@
     }
   }
   $("listaCitas").onclick = async e => {
+    const transformar = e.target.closest("[data-transformar]");
+    if (transformar) {
+      transformar.disabled = true;
+      try {
+        await pedir(apiCitas + "/" + transformar.dataset.transformar + "/transformar", "POST", {}, "");
+        mostrarResultadoPrueba("Creando la base para Mensajería. No se enviarán mensajes.", "ok");
+      } catch (error) { mostrarResultadoPrueba(error.message, "error"); }
+      await cargarCitas();
+      return;
+    }
     const btn = e.target.closest("[data-cancelar-citas]");
     if (!btn || !confirm("¿Cancelar la búsqueda? Los usuarios ya guardados se conservarán.")) return;
     btn.disabled = true;

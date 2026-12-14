@@ -13,7 +13,8 @@ from pymysql.err import IntegrityError
 from db import auditoria_registrar, conectar, config_all, log_error
 from snw.reservo import reservo_bases, reservo_pacientes as rp
 from snw.reservo.reservo_catalogo import RESERVO_CLINICAS, clave_token
-from snw.seguridad.supresion import limpiar_cerrojos_baja_inactivos, telefonos_bloqueados_para_envio
+from snw.seguridad.supresion import (bloquear_huella_baja, limpiar_cerrojos_baja_inactivos,
+                                    telefonos_bloqueados_para_envio)
 
 
 class Periodo(BaseModel):
@@ -53,6 +54,17 @@ def configurar_tablas(cur):
     """)
 
 
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS reservo_citas_borrador (
+          job_id BIGINT UNSIGNED NOT NULL,
+          telefono_1 VARCHAR(40) NOT NULL, uuid VARCHAR(80) NOT NULL,
+          nombre VARCHAR(200), apellido_paterno VARCHAR(200), apellido_materno VARCHAR(200),
+          PRIMARY KEY (job_id,telefono_1), KEY idx_borrador_tel (telefono_1),
+          FOREIGN KEY (job_id) REFERENCES reservo_exportaciones_usuario(id) ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    """)
+
+
 def listar_usuarios(clinica):
     if clinica not in RESERVO_CLINICAS:
         raise HTTPException(422, detail="Clínica no válida.")
@@ -85,6 +97,12 @@ def crear(body, operador):
                 raise HTTPException(409, detail="Ya tienes una exportación en curso.") from exc
             raise
         job_id = cur.lastrowid
+        # Conservar solo los borradores visibles en las diez búsquedas del operador.
+        cur.execute("SELECT id FROM reservo_exportaciones_usuario WHERE operador=%s ORDER BY id DESC LIMIT 10",
+                    (operador,))
+        minimo = min(r["id"] for r in cur.fetchall())
+        cur.execute("DELETE d FROM reservo_citas_borrador d JOIN reservo_exportaciones_usuario j"
+                    " ON j.id=d.job_id WHERE j.operador=%s AND j.id<%s", (operador, minimo))
         conn.commit()
     auditoria_registrar(operador, "reservo_citas_usuario" if autor else "reservo_usuarios", str(job_id), body.clinica)
     return {"id": job_id}
@@ -92,17 +110,38 @@ def crear(body, operador):
 
 def estado(operador):
     with conectar() as conn, conn.cursor() as cur:
-        cur.execute("SELECT j.*, b.nombre AS base_nombre, a.id AS area_id"
+        cur.execute("SELECT j.*, b.nombre AS base_nombre, a.id AS area_id,"
+                    " (SELECT COUNT(*) FROM reservo_citas_borrador d WHERE d.job_id=j.id) AS disponibles"
                     " FROM reservo_exportaciones_usuario j LEFT JOIN reservo_bases_contacto b ON b.id=j.base_id"
                     " LEFT JOIN areas a ON a.id=b.area_id WHERE j.operador=%s ORDER BY j.id DESC LIMIT 10",
                     (operador,))
         return {"items": cur.fetchall()}
 
 
+def transformar(job_id, operador):
+    with conectar() as conn, conn.cursor() as cur:
+        try:
+            cur.execute("UPDATE reservo_exportaciones_usuario SET activa=1,estado='PUBLICANDO',error=NULL"
+                        " WHERE id=%s AND operador=%s AND activa IS NULL AND autor<>''"
+                        " AND ((estado IN ('LISTA','ERROR') AND EXISTS"
+                        " (SELECT 1 FROM reservo_citas_borrador WHERE job_id=%s))"
+                        " OR (estado='ERROR' AND base_id IS NOT NULL))", (job_id, operador, job_id))
+        except IntegrityError as exc:
+            if exc.args[0] == 1062:
+                raise HTTPException(409, detail="Espera a que termine la otra búsqueda.") from exc
+            raise
+        if not cur.rowcount:
+            raise HTTPException(409, detail="Esta búsqueda ya se procesó o no tiene contactos disponibles.")
+        conn.commit()
+    auditoria_registrar(operador, "reservo_transformar", str(job_id))
+    return {"id": job_id}
+
+
 def cancelar(job_id, operador):
     with conectar() as conn, conn.cursor() as cur:
         cur.execute("UPDATE reservo_exportaciones_usuario SET activa=NULL,estado='CANCELADA'"
-                    " WHERE id=%s AND operador=%s AND activa=1 AND base_id IS NULL", (job_id, operador))
+                    " WHERE id=%s AND operador=%s AND activa=1 AND base_id IS NULL"
+                    " AND estado<>'PUBLICANDO'", (job_id, operador))
         if not cur.rowcount:
             raise HTTPException(409, detail="La exportación ya terminó o está publicando la base.")
         conn.commit()
@@ -216,6 +255,37 @@ def _buscar(job, cliente):
     return {p["telefono_1"]: p for p in pacientes.values()}
 
 
+def _preparar(job, pacientes):
+    permitidos = set(pacientes) - telefonos_bloqueados_para_envio(set(pacientes))
+    with conectar() as conn, conn.cursor() as cur:
+        cur.execute("SELECT id FROM reservo_exportaciones_usuario WHERE id=%s AND activa=1 FOR UPDATE",
+                    (job["id"],))
+        if not cur.fetchone():
+            raise Cancelada()
+        filas, cerrojos = [], []
+        for tel in sorted(permitidos):
+            huella, baja = bloquear_huella_baja(cur, tel)
+            if baja:
+                continue
+            cerrojos.append(huella)
+            cur.execute("SELECT estado FROM supresion_telefonos WHERE huella=%s FOR UPDATE", (huella,))
+            supresion = cur.fetchone()
+            if supresion and supresion["estado"] != "exento":
+                continue
+            p = pacientes[tel]
+            filas.append((job["id"], tel, p["uuid"], *(rp.texto_cliente(p, k, 200)
+                          for k in ("nombre", "apellido_paterno", "apellido_materno"))))
+        if filas:
+            cur.executemany("INSERT INTO reservo_citas_borrador"
+                            " (job_id,telefono_1,uuid,nombre,apellido_paterno,apellido_materno)"
+                            " VALUES (%s,%s,%s,%s,%s,%s)", filas)
+        limpiar_cerrojos_baja_inactivos(cur, cerrojos)
+        cur.execute("UPDATE reservo_exportaciones_usuario SET activa=NULL,estado=%s,contactos=%s WHERE id=%s",
+                    ("LISTA" if filas else "COMPLETADA", len(filas), job["id"]))
+        conn.commit()
+    auditoria_registrar(job["operador"], "reservo_citas_resultado", str(job["id"]), f"Contactos: {len(filas)}")
+
+
 def _publicar(job, pacientes):
     if not pacientes:
         return
@@ -259,6 +329,7 @@ def _publicar(job, pacientes):
                             "apellido,telefono,telefono_valido) VALUES (%s,%s,%s,%s,%s,%s,1)",
                             [(lista, *fila) for fila in filas])
             limpiar_cerrojos_baja_inactivos(cur, cerrojos)
+            cur.execute("DELETE FROM reservo_citas_borrador WHERE job_id=%s", (job["id"],))
             cur.execute("UPDATE reservo_exportaciones_usuario SET base_id=%s,contactos=%s,estado='PUBLICANDO'"
                         " WHERE id=%s", (lista, len(filas), job["id"]))
             conn.commit()
@@ -286,7 +357,13 @@ def procesar():
             return False
         error = None
         try:
-            if not job["base_id"]:
+            if job["estado"] == "PUBLICANDO" and not job["base_id"]:
+                cur.execute("SELECT * FROM reservo_citas_borrador WHERE job_id=%s", (job["id"],))
+                _publicar(job, {p["telefono_1"]: p for p in cur.fetchall()})
+                if not job["base_id"]:
+                    cur.execute("DELETE FROM reservo_citas_borrador WHERE job_id=%s", (job["id"],))
+                    cur.execute("UPDATE reservo_exportaciones_usuario SET contactos=0 WHERE id=%s", (job["id"],))
+            elif not job["base_id"]:
                 job.update(revisadas=0, coincidencias=0, sin_autor=0)
                 _progreso(job, "BUSCANDO")
                 token = (config_all(refresh=True).get(clave_token(job["clinica"])) or "").strip()
@@ -296,7 +373,8 @@ def procesar():
                 finally:
                     cliente.close()
                 if job["autor"]:
-                    _publicar(job, pacientes)
+                    _preparar(job, pacientes)
+                    return True
             if job["base_id"]:
                 reservo_bases.integrar_bases(job["base_id"])
         except Cancelada:

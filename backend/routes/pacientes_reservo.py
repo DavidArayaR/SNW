@@ -5,6 +5,7 @@ RUTAS = (
     ("/api/extras/usuarios-reservo", "GET", "listar_usuarios_reservo", None),
     ("/api/extras/citas-usuario", "POST", "exportar_citas_usuario", 202),
     ("/api/extras/citas-usuario", "GET", "estado_citas_usuario", None),
+    ("/api/extras/citas-usuario/{job_id}/transformar", "POST", "transformar_citas_usuario", 202),
     ("/api/extras/citas-usuario/{job_id}", "DELETE", "cancelar_citas_usuario", None),
     ("/api/v1/recuperacion-pacientes/clinicas", "GET", "clinicas_recuperacion", None),
     ("/api/v1/recuperacion-pacientes/tratamientos", "POST", "consultar_tratamientos_recuperacion", 202),

@@ -116,7 +116,7 @@
                   <select id="usuariosReservo" disabled><option value="">Primero elige una clínica</option></select></div>
                 <p class="extras-status" id="avisoDirectorio" role="status"></p>
               </section>
-              <div class="extras-heading"><div><h3>Crear base de pacientes</h3>
+              <div class="extras-heading"><div><h3>Buscar pacientes por usuario</h3>
                 <p>Selecciona un usuario del directorio o pega su UUID. Solo se incluirán citas que haya creado, en cualquier estado.</p>
               </div></div>
               <div class="extras-form-grid">
@@ -128,8 +128,8 @@
                   <small class="field__hint">SNW añade la clínica, el mes inicial y el año.</small></div>
               </div>
               <div class="extras-heading">
-                <p>Un contacto por teléfono chileno válido. Se excluyen bajas y eliminaciones. No se envían mensajes.</p>
-                <button id="crearBaseCitas" type="submit" class="btn btn--primary" disabled>Buscar y crear base</button>
+                <p>Un contacto por teléfono chileno válido, sin bajas ni eliminados. En las últimas 10 búsquedas puedes transformar el resultado en una base de Mensajería sin enviar mensajes.</p>
+                <button id="crearBaseCitas" type="submit" class="btn btn--primary" disabled>Buscar pacientes</button>
               </div>
             </form>
             <p id="estadoCitas" class="extras-status" role="status"></p>
@@ -160,6 +160,6 @@
     <div class="toast extras-toast" id="toastModal" role="status" aria-atomic="true"></div>
   </dialog>
   <script src="js/layout.js?v=reservo-nav2"></script>
-  <script src="js/extras.js?v=directorio-reservo1"></script>
+  <script src="js/extras.js?v=base-envio1"></script>
 </body>
 </html>

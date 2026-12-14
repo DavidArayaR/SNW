@@ -600,6 +600,7 @@ def _limpiar_datos(cur, telefono: str) -> tuple[int, int]:
                         tuple(ids_origen))
             afectados += len(ids_origen)
             tablas_afectadas += 1
+        cur.execute("DELETE FROM reservo_citas_borrador WHERE telefono_1=%s", (telefono,))
     except pymysql.err.OperationalError as exc:
         # Durante una actualización antigua puede que aún no exista el esquema.
         if not exc.args or exc.args[0] not in (1054, 1146):
