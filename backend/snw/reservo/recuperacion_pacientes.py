@@ -43,7 +43,6 @@ class SolicitudRecuperacionIn(BaseModel):
     clinica_codigo: str
     anio: int = Field(ge=1000, le=9999)
     mes: int = Field(ge=1, le=12)
-    meses_inactividad: int | None = Field(default=None, ge=1, le=120, strict=True)
     tratamientos: list[str] = Field(default_factory=list, max_length=50)
 
 
@@ -128,6 +127,9 @@ def configurar_tablas(cur):
     cur.execute("SHOW COLUMNS FROM recuperacion_cohorte LIKE 'tratamiento_ultima_atencion'")
     if not cur.fetchone():
         cur.execute("ALTER TABLE recuperacion_cohorte ADD tratamiento_ultima_atencion TEXT NULL")
+    cur.execute("SHOW COLUMNS FROM recuperacion_cohorte LIKE 'ultima_reserva_utc'")
+    if not cur.fetchone():
+        cur.execute("ALTER TABLE recuperacion_cohorte ADD ultima_reserva_utc DATETIME(6) NULL")
     cur.execute(
         "CREATE TABLE IF NOT EXISTS recuperacion_consultas_tratamientos ("
         " id CHAR(32) PRIMARY KEY, usuario VARCHAR(150) NOT NULL, clinica_codigo VARCHAR(8) NOT NULL,"
@@ -152,13 +154,8 @@ def _clinica(codigo):
 
 
 def listar_clinicas():
-    cfg = config_all()
-    items = []
-    for canonico, origen in CLINICAS.items():
-        valor = cfg.get(clave_umbral(origen), "")
-        items.append({"clinica_codigo": canonico, "nombre": RESERVO_CLINICAS[origen],
-                      "meses_inactividad": int(valor) if umbral_valido(valor) else None})
-    return {"items": items}
+    return {"items": [{"clinica_codigo": codigo, "nombre": RESERVO_CLINICAS[origen]}
+                      for codigo, origen in CLINICAS.items()]}
 
 
 def registrar_consulta_tratamientos(usuario, body):
@@ -290,12 +287,8 @@ def registrar(usuario, clave, body):
             ahora = datetime.now(ZoneInfo("America/Santiago"))
             if (body.anio, body.mes) >= (ahora.year, ahora.month):
                 raise HTTPException(422, detail="Selecciona un mes histórico completo.")
-            meses = body.meses_inactividad
-            if meses is None:
-                valor = config_all().get(clave_umbral(CLINICAS[codigo]), "")
-                if not umbral_valido(valor):
-                    raise HTTPException(503, detail="Indica los meses de inactividad.")
-                meses = int(valor)
+            # Cero distingue el corte por mes completo de los umbrales históricos (1-120).
+            meses = 0
             solicitud_id = uuid4().hex
             cur.execute(
                 "INSERT INTO recuperacion_solicitudes"
@@ -309,9 +302,7 @@ def registrar(usuario, clave, body):
             fila = _buscar_clave(cur, usuario, clave)
             nueva = fila["solicitud_id"] == solicitud_id
         if ((fila["clinica_codigo"], fila["anio"], fila["mes"]) != parametros
-                or json.loads(fila["tratamientos_json"] or "[]") != tratamientos
-                or (body.meses_inactividad is not None
-                    and fila["meses_inactividad"] != body.meses_inactividad)):
+                or json.loads(fila["tratamientos_json"] or "[]") != tratamientos):
             raise HTTPException(409, detail="La clave ya se usó con otros parámetros.")
         conn.commit()
         return _publica(fila), nueva
@@ -385,6 +376,13 @@ def fecha_umbral(referencia: date, meses: int) -> date:
     return date(anio, mes, min(referencia.day, monthrange(anio, mes)[1]))
 
 
+def _fin_inactividad(solicitud):
+    if solicitud["meses_inactividad"]:
+        return fecha_umbral(solicitud["fecha_referencia"], solicitud["meses_inactividad"])
+    anio, mes = solicitud["anio"], solicitud["mes"]
+    return date(anio, mes, monthrange(anio, mes)[1])
+
+
 def _solicitud_contactos(cur, usuario, solicitud_id, *, bloquear=False):
     cur.execute("SELECT id,solicitud_id,usuario,estado,clinica_codigo,anio,mes,fecha_referencia,"
                 " meses_inactividad,creado_en,tratamientos_json"
@@ -419,13 +417,14 @@ def _contactos(cur, solicitud, *, bloquear=False):
     if solicitud["estado"] != "ANALIZADA":
         raise HTTPException(409, detail="La revisión requiere un análisis terminado.")
     origen = CLINICAS[solicitud["clinica_codigo"]]
-    limite = fecha_umbral(solicitud["fecha_referencia"], solicitud["meses_inactividad"])
+    limite = _fin_inactividad(solicitud)
     filtra_tratamientos = bool(json.loads(solicitud["tratamientos_json"] or "[]"))
     cur.execute(
         "SELECT p.id AS ficha_id,p.paciente_telefono,p.paciente_nombre,p.paciente_apellido,"
         " p.cliente_uuid,p.fecha_ultima_atencion AS ultima_local,c.ultima_atencion,"
         " c.ultima_atencion_utc,c.tratamiento_ultima_atencion,"
-        " c.ultima_atencion<=%s AND c.coincide_tratamiento=1 AS inactivo"
+        " c.ultima_atencion<=%s AND c.coincide_tratamiento=1"
+        " AND (c.ultima_reserva_utc IS NULL OR c.ultima_reserva_utc<=c.ultima_atencion_utc) AS inactivo"
         " FROM recuperacion_cohorte c"
         " LEFT JOIN reservo_pacientes p ON p.clinica_codigo=%s"
         " AND BINARY p.cliente_uuid=c.cliente_uuid WHERE c.solicitud=%s"
@@ -441,12 +440,15 @@ def _contactos(cur, solicitud, *, bloquear=False):
         if not fila["inactivo"]:
             continue
         inactivos += 1
+        ultima_local = fila["ultima_local"]
+        if not solicitud["meses_inactividad"] and ultima_local and ultima_local > solicitud["creado_en"]:
+            ultima_local = None
         if fila["ficha_id"] is None:
             sin_ficha += 1
-        elif fila["ultima_local"] and fila["ultima_local"].replace(tzinfo=timezone.utc).astimezone(ZONA).date() > limite:
+        elif ultima_local and ultima_local.replace(tzinfo=timezone.utc).astimezone(ZONA).date() > limite:
             activos_recientes += 1
-        elif (filtra_tratamientos and fila["ultima_local"] and fila["ultima_atencion_utc"]
-              and fila["ultima_local"] > fila["ultima_atencion_utc"]):
+        elif (filtra_tratamientos and ultima_local and fila["ultima_atencion_utc"]
+              and ultima_local > fila["ultima_atencion_utc"]):
             activos_recientes += 1
         elif tel:
             candidatos.setdefault(tel, []).append(fila)
@@ -783,7 +785,7 @@ def publicar_base(usuario, solicitud_id):
             cur.execute("SELECT RELEASE_LOCK('snw-reservo-listas')")
 
 
-def _leer_tramo(cliente, desde, hasta, atendido, instante, seleccionados):
+def _leer_tramo(cliente, desde, hasta, atendido, instante, seleccionados, *, reservas=None):
     """Consolida un tramo completo antes de confirmar su checkpoint."""
     ultimas = {}
     contactos = {}
@@ -793,7 +795,11 @@ def _leer_tramo(cliente, desde, hasta, atendido, instante, seleccionados):
         for cita in citas:
             if not isinstance(cita, dict) or not codigo_estado(cita):
                 raise ReservoError("Reservo devolvió una cita sin estado verificable.")
-            if codigo_estado(cita) != atendido:
+            es_atencion = codigo_estado(cita) == atendido
+            if not es_atencion and reservas is None:
+                continue
+            estado = str(cita["estado"].get("descripcion") or "").strip().casefold()
+            if not es_atencion and estado.startswith(("anulad", "cancelad", "eliminad", "rechazad")):
                 continue
             inicio = fecha_atencion_utc(cita)
             if inicio is None:
@@ -809,6 +815,9 @@ def _leer_tramo(cliente, desde, hasta, atendido, instante, seleccionados):
                 sin_uuid += 1
                 continue
             uuid = normalizar_cliente_uuid(uuid).encode("utf-8")
+            if not es_atencion:
+                reservas[uuid] = max(inicio, reservas.get(uuid, inicio))
+                continue
             tratamientos = tratamientos_cita(cita)
             nombres = {tratamiento["nombre"] for tratamiento in tratamientos}
             coincide = not seleccionados or any(
@@ -860,8 +869,9 @@ def _procesar(conn, cur, job):
             if desde > ultimo:
                 continue
             for a, b in dividir_periodo(desde, ultimo, dias_por_tramo=7):
+                reservas = {} if not job["meses_inactividad"] else None
                 filas, paginas, sin_uuid, contactos = _leer_tramo(
-                    cliente, a, b, atendido, job["creado_en"], seleccionados,
+                    cliente, a, b, atendido, job["creado_en"], seleccionados, reservas=reservas,
                 )
                 if filas and b <= fin_cohorte:
                     cur.executemany(
@@ -881,10 +891,16 @@ def _procesar(conn, cur, job):
                         " WHERE solicitud=%s AND cliente_uuid=%s",
                         [(*ultima, identificador, uuid) for uuid, ultima in filas.items()],
                     )
-                if contactos:
+                if contactos or reservas:
                     cur.execute("SELECT cliente_uuid FROM recuperacion_cohorte WHERE solicitud=%s",
                                 (identificador,))
                     incluidos = {fila["cliente_uuid"] for fila in cur.fetchall()}
+                    if reservas:
+                        cur.executemany(
+                            "UPDATE recuperacion_cohorte SET ultima_reserva_utc=%s"
+                            " WHERE solicitud=%s AND cliente_uuid=%s",
+                            [(reservas[uuid], identificador, uuid) for uuid in reservas.keys() & incluidos],
+                        )
                     cerrojos = []
                     for uuid in sorted(contactos.keys() & incluidos):
                         paciente, fecha = contactos[uuid]
@@ -906,9 +922,10 @@ def _procesar(conn, cur, job):
                 conn.commit()
     finally:
         cliente.close()
-    limite = fecha_umbral(job["fecha_referencia"], job["meses_inactividad"])
+    limite = _fin_inactividad(job)
     cur.execute("SELECT COUNT(*) AS total,"
-                " COALESCE(SUM(ultima_atencion<=%s AND coincide_tratamiento=1),0) AS inactivos"
+                " COALESCE(SUM(ultima_atencion<=%s AND coincide_tratamiento=1"
+                " AND (ultima_reserva_utc IS NULL OR ultima_reserva_utc<=ultima_atencion_utc)),0) AS inactivos"
                 " FROM recuperacion_cohorte WHERE solicitud=%s", (limite, identificador))
     conteos = cur.fetchone()
     cur.execute("UPDATE recuperacion_analisis SET pacientes_analizados=%s,pacientes_inactivos=%s,"

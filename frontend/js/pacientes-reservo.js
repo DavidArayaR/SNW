@@ -583,7 +583,6 @@
     const clinica = $("#recuperacionClinica");
     const anio = $("#recuperacionAnio");
     const mes = $("#recuperacionMes");
-    const mesesInactividad = $("#recuperacionMeses");
     const consultarTratamientosRec = $("#recuperacionConsultarTratamientos");
     const tratamientosRec = $("#recuperacionTratamientos");
     const herramientasRec = $("#recuperacionTratamientosHerramientas");
@@ -638,6 +637,9 @@
     mes.value = String((ultimo - 1) % 12 + 1);
     const nombreClinica = (codigo) => centros.find((c) => c.clinica_codigo === codigo)?.nombre || codigo;
     const periodo = (fila) => `${meses[fila.mes - 1]} de ${fila.anio}`;
+    const criterio = (fila) => fila.meses_inactividad
+      ? `Umbral de ${Number(fila.meses_inactividad)} meses`
+      : `Sin nueva cita hasta el ${fila.fecha_referencia.split("-").reverse().join("-")}`;
     const activa = (valor) => ["PENDIENTE", "PROCESANDO"].includes(valor);
     const avisar = (texto, tipo = "info") => {
       aviso.textContent = texto;
@@ -647,9 +649,9 @@
     function validarFormulario() {
       const centro = centros.find((c) => c.clinica_codigo === clinica.value);
       const historico = anio.checkValidity() && Number(anio.value) * 12 + Number(mes.value) < periodoActual();
-      $("#recuperacionUmbral").textContent = !historico ? "Selecciona un mes histórico completo."
-        : "Ingresa entre 1 y 120 meses de inactividad.";
-      const criteriosValidos = historico && centro && mesesInactividad.checkValidity();
+      $("#recuperacionPeriodo").textContent = !historico ? "Selecciona un mes histórico completo."
+        : `Se incluirán pacientes atendidos en ${meses[mes.value - 1]} de ${anio.value} sin otra cita posterior hasta el momento de crear la solicitud.`;
+      const criteriosValidos = historico && centro;
       const cantidad = tratamientosElegidos().length;
       consultarTratamientosRec.disabled = enviando || consultandoTratamientos || !criteriosValidos;
       procesar.disabled = enviando || consultandoTratamientos || !tratamientosConsultados || !criteriosValidos
@@ -667,7 +669,7 @@
       return [...tratamientosRec.querySelectorAll("input:checked")].map((opcion) => opcion.value);
     }
 
-    for (const campo of [clinica, anio, mes, mesesInactividad]) {
+    for (const campo of [clinica, anio, mes]) {
       campo.addEventListener("input", () => {
         versionTratamientos++;
         consultandoTratamientos = false;
@@ -764,7 +766,7 @@
         $("#recuperacionPagina").textContent = `Página ${cursores.length}`;
         historial.innerHTML = (data.items || []).map((fila) =>
           `<tr><td>${escapar(nombreClinica(fila.clinica_codigo))}</td><td>${escapar(periodo(fila))}</td>` +
-          `<td>${Number(fila.meses_inactividad)} meses</td><td data-rec-estado>${escapar(etiquetas[fila.estado] || fila.estado)}</td>` +
+          `<td>${escapar(criterio(fila))}</td><td data-rec-estado>${escapar(etiquetas[fila.estado] || fila.estado)}</td>` +
           `<td><div class="reservo-acciones"><button class="btn btn--ghost" type="button" data-rec-id="${escapar(fila.solicitud_id)}">Ver detalle</button>` +
           `<button class="btn btn--danger" type="button" data-rec-borrar="${escapar(fila.solicitud_id)}"${activa(fila.estado) ? " disabled" : ""}>Borrar análisis</button></div></td></tr>`
         ).join("") || '<tr><td colspan="5" class="reservo-vacio">Todavía no hay solicitudes.</td></tr>';
@@ -787,7 +789,7 @@
         titulo.textContent = `${nombreClinica(fila.clinica_codigo)} · ${periodo(fila)}`;
         if (enfocar) titulo.focus();
         const avance = fila.progreso;
-        const resumen = `${etiquetas[fila.estado] || fila.estado} · Umbral de ${fila.meses_inactividad} meses`
+        const resumen = `${etiquetas[fila.estado] || fila.estado} · ${criterio(fila)}`
           + (avance ? ` · ${avance.tramos} tramos y ${avance.paginas} páginas revisadas` : "");
         if (estado.textContent !== resumen) estado.textContent = resumen;
         for (const boton of historial.querySelectorAll("[data-rec-id]")) {
@@ -945,7 +947,7 @@
             : "No hay contactos disponibles para publicar.";
         conteos("#recuperacionContactos", datos.conteos, { pacientes_inactivos: "Pacientes inactivos",
           sin_ficha_local: "Sin ficha local", telefonos_invalidos: "Teléfonos inválidos",
-          atenciones_recientes: "Con atención posterior al umbral",
+          atenciones_recientes: "Con una atención más reciente",
           telefonos_compartidos: "Contactos con teléfono compartido", bloqueados: "Bloqueados",
           contactos_sin_bloqueo: "Disponibles antes de comparar",
           excluidos_por_bases: "Excluidos por figurar como Enviado en otras bases",
@@ -995,7 +997,7 @@
       validarFormulario();
       if (procesar.disabled) return;
       const body = JSON.stringify({ clinica_codigo: clinica.value, anio: Number(anio.value),
-        mes: Number(mes.value), meses_inactividad: Number(mesesInactividad.value),
+        mes: Number(mes.value),
         tratamientos: tratamientosElegidos() });
       if (!intentos.has(body)) {
         const bytes = crypto.getRandomValues(new Uint8Array(16));

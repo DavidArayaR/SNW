@@ -7,6 +7,10 @@
 .reservo-form { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); column-gap: 1.25rem; row-gap: 1.4rem; align-items: end; padding: 1.5rem; }
 .reservo-form .field, .reservo-filtros .field { min-width: 0; }
 .reservo-form .field { margin-bottom: 0; }
+.recuperacion-periodo { grid-column: 1 / -1; }
+@media (min-width: 901px) {
+  #formRecuperacion { grid-template-columns: 2fr 1fr 1fr; }
+}
 .reservo-panel .field :is(input[type="date"], input[type="search"]) { width: 100%; min-width: 0; padding: .65rem .75rem; }
 .reservo-form input[readonly] { color: var(--texto-suave); }
 .reservo-form__accion { display: flex; align-items: end; }

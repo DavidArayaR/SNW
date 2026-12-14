@@ -14,7 +14,7 @@
   <link rel="stylesheet" href="css/admin.css?v=tokens1">
   <link rel="stylesheet" href="css/refinamiento.css?v=merge-frontend1">
   <link rel="stylesheet" href="css/estilo-nuevo.css?v=ui-unslop1">
-  <link rel="stylesheet" href="css/pacientes-reservo.css?v=modulo-reservo9">
+  <link rel="stylesheet" href="css/pacientes-reservo.css?v=recuperacion-mes1">
   <script src="js/tema.js?v=scrollbar1"></script>
 </head>
 <body data-pagina="pacientes_reservo" data-seccion="administracion">
@@ -48,8 +48,8 @@
             <div class="reservo-form__paso"><span aria-hidden="true">1</span><strong>Elige la clínica y el período</strong></div>
             <label class="field"><span>Clínica</span><select id="recuperacionClinica" required></select></label>
             <label class="field"><span>Año</span><input id="recuperacionAnio" type="number" min="1000" max="9999" required></label>
-            <label class="field"><span>Mes histórico</span><select id="recuperacionMes" required></select></label>
-            <label class="field"><span>Meses de inactividad</span><input id="recuperacionMeses" type="number" min="1" max="120" step="1" required aria-describedby="recuperacionUmbral"></label>
+            <label class="field"><span>Mes de última atención</span><select id="recuperacionMes" required></select></label>
+            <span class="field__hint recuperacion-periodo" id="recuperacionPeriodo" aria-live="polite"></span>
             <div class="field reservo-form__tratamientos" role="group" aria-labelledby="recuperacionTratamientosTitulo">
               <div class="reservo-form__paso"><span aria-hidden="true">2</span><strong id="recuperacionTratamientosTitulo">Consulta y elige los tratamientos</strong><small id="recuperacionTratamientosSeleccion" aria-live="polite"></small></div>
               <button id="recuperacionConsultarTratamientos" class="btn btn--ghost" type="button" disabled>Consultar tratamientos</button>
@@ -63,7 +63,6 @@
             <div class="reservo-form__accion reservo-form__accion--final">
               <div>
                 <div class="reservo-form__paso"><span aria-hidden="true">3</span><strong>Analiza y publica la base</strong></div>
-                <span class="field__hint" id="recuperacionUmbral">Ingresa entre 1 y 120 meses.</span>
                 <p id="recuperacionSiguientePaso" class="field__hint" aria-live="polite"></p>
               </div>
               <button id="recuperacionProcesar" class="btn btn--primary" type="submit" disabled>Analizar pacientes</button>
@@ -99,7 +98,7 @@
           </section>
           <div class="reservo-tabla-wrap">
             <table class="table reservo-tabla" aria-label="Historial de solicitudes de recuperación">
-              <thead><tr><th scope="col">Clínica</th><th scope="col">Período</th><th scope="col">Umbral</th><th scope="col">Estado</th><th scope="col">Acciones</th></tr></thead>
+              <thead><tr><th scope="col">Clínica</th><th scope="col">Período</th><th scope="col">Criterio</th><th scope="col">Estado</th><th scope="col">Acciones</th></tr></thead>
               <tbody id="recuperacionSolicitudes"><tr><td colspan="5" class="reservo-vacio">Cargando solicitudes…</td></tr></tbody>
             </table>
           </div>
@@ -229,7 +228,7 @@
     </section>
   </div>
   <script src="js/layout.js?v=reservo-nav2"></script>
-  <script src="js/pacientes-reservo.js?v=borrar-analisis1"></script>
+  <script src="js/pacientes-reservo.js?v=recuperacion-mes1"></script>
   <script src="vendor/bootstrap/bootstrap.bundle.min.js"></script>
 </body>
 </html>
