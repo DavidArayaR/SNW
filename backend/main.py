@@ -6164,6 +6164,14 @@ def exportar_citas_usuario(body: citas_usuario.Solicitud, sesion: dict = Depends
     return citas_usuario.crear(body, sesion["usuario"])
 
 
+def buscar_usuarios_reservo(body: citas_usuario.Periodo, sesion: dict = Depends(solo_admin)):
+    return citas_usuario.crear(body, sesion["usuario"])
+
+
+def listar_usuarios_reservo(clinica: str, sesion: dict = Depends(solo_admin)):
+    return citas_usuario.listar_usuarios(clinica)
+
+
 def estado_citas_usuario(sesion: dict = Depends(solo_admin)):
     return citas_usuario.estado(sesion["usuario"])
 

@@ -16,15 +16,28 @@ from snw.reservo.reservo_catalogo import RESERVO_CLINICAS, clave_token
 from snw.seguridad.supresion import limpiar_cerrojos_baja_inactivos, telefonos_bloqueados_para_envio
 
 
-class Solicitud(BaseModel):
+class Periodo(BaseModel):
     clinica: str
-    autor: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,128}$")
     desde: date
     hasta: date
+
+
+class Solicitud(Periodo):
+    autor: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,128}$")
     nombre: str = Field(min_length=1, max_length=100)
 
 
 def configurar_tablas(cur):
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS reservo_usuarios (
+          clinica VARCHAR(8) NOT NULL,
+          usuario_uuid VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+          username VARCHAR(255) NULL,
+          primera_deteccion DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          ultima_deteccion DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          PRIMARY KEY (clinica, usuario_uuid)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    """)
     cur.execute("""
         CREATE TABLE IF NOT EXISTS reservo_exportaciones_usuario (
           id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
@@ -40,27 +53,40 @@ def configurar_tablas(cur):
     """)
 
 
+def listar_usuarios(clinica):
+    if clinica not in RESERVO_CLINICAS:
+        raise HTTPException(422, detail="Clínica no válida.")
+    with conectar() as conn, conn.cursor() as cur:
+        cur.execute("SELECT usuario_uuid,username FROM reservo_usuarios WHERE clinica=%s"
+                    " ORDER BY username IS NULL,username,usuario_uuid", (clinica,))
+        return {"items": cur.fetchall()}
+
+
 def crear(body, operador):
     if body.clinica not in RESERVO_CLINICAS or body.hasta < body.desde:
         raise HTTPException(422, detail="Revisa la clínica y las fechas.")
-    try:
-        rp.generar_nombre_base(body.clinica, body.nombre, fecha_periodo=body.desde)
-    except ValueError as exc:
-        raise HTTPException(422, detail=str(exc)) from exc
+    # Solo la ruta de exportación recibe autor. Sin autor se actualiza el directorio.
+    autor, nombre = "", "Directorio de usuarios"
+    if isinstance(body, Solicitud):
+        autor, nombre = body.autor, body.nombre
+        try:
+            rp.generar_nombre_base(body.clinica, nombre, fecha_periodo=body.desde)
+        except ValueError as exc:
+            raise HTTPException(422, detail=str(exc)) from exc
     if not (config_all(refresh=True).get(clave_token(body.clinica)) or "").strip():
         raise HTTPException(409, detail="Configura el token de Reservo de esta clínica.")
     with conectar() as conn, conn.cursor() as cur:
         try:
             cur.execute("INSERT INTO reservo_exportaciones_usuario (operador,clinica,autor,desde,hasta,nombre)"
                         " VALUES (%s,%s,%s,%s,%s,%s)",
-                        (operador, body.clinica, body.autor, body.desde, body.hasta, body.nombre))
+                        (operador, body.clinica, autor, body.desde, body.hasta, nombre))
         except IntegrityError as exc:
             if exc.args[0] == 1062:
                 raise HTTPException(409, detail="Ya tienes una exportación en curso.") from exc
             raise
         job_id = cur.lastrowid
         conn.commit()
-    auditoria_registrar(operador, "reservo_citas_usuario", str(job_id), body.clinica)
+    auditoria_registrar(operador, "reservo_citas_usuario" if autor else "reservo_usuarios", str(job_id), body.clinica)
     return {"id": job_id}
 
 
@@ -105,35 +131,55 @@ def _paginas(cliente, ruta, parametros):
     raise rp.ReservoError("Se alcanzó el límite de páginas de Reservo.")
 
 
-def _autor(cliente, cita_id):
+def _autor(cliente, cita_id, usuarios, pendientes, *, directorio):
+    autor = ""
     for evento in _paginas(cliente, f"citas/{cita_id}/historial/", {}):
+        usuario = evento.get("usuario")
+        if not isinstance(usuario, dict):
+            continue
+        uid = str(usuario.get("uuid") or "").strip()
+        if not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", uid):
+            continue
+        nombre = rp.texto_cliente(usuario, "username", 255)
+        if uid not in usuarios or (nombre and not usuarios[uid]):
+            usuarios[uid] = pendientes[uid] = nombre
         motivo = unicodedata.normalize("NFD", str(evento.get("motivo") or "").casefold())
         motivo = "".join(c for c in motivo if not unicodedata.combining(c))
-        if re.fullmatch(r"creacion\s+de\s+(la\s+)?cita\.?", motivo.strip()):
-            usuario = evento.get("usuario")
-            if isinstance(usuario, dict):
-                return str(usuario.get("uuid") or "").strip()
-    return ""
+        if not autor and re.fullmatch(r"creacion\s+de\s+(la\s+)?cita\.?", motivo.strip()):
+            autor = uid
+            if not directorio:
+                break
+    return autor
 
 
 class Cancelada(Exception):
     pass
 
 
-def _progreso(job, fase):
+def _progreso(job, fase, pendientes=None):
     with conectar() as conn, conn.cursor() as cur:
         cur.execute("SELECT estado FROM reservo_exportaciones_usuario WHERE id=%s AND activa=1 FOR UPDATE",
                     (job["id"],))
         if not cur.fetchone():
             raise Cancelada()
+        if pendientes:
+            cur.executemany(
+                "INSERT INTO reservo_usuarios (clinica,usuario_uuid,username) VALUES (%s,%s,%s)"
+                " ON DUPLICATE KEY UPDATE username=COALESCE(VALUES(username),username),"
+                " ultima_deteccion=CURRENT_TIMESTAMP",
+                [(job["clinica"], uid, nombre) for uid, nombre in pendientes.items()])
         cur.execute("UPDATE reservo_exportaciones_usuario SET estado=%s,revisadas=%s,coincidencias=%s,"
                     "sin_autor=%s WHERE id=%s", (fase, job["revisadas"], job["coincidencias"],
                                                 job["sin_autor"], job["id"]))
         conn.commit()
+        if pendientes:
+            pendientes.clear()
 
 
 def _buscar(job, cliente):
     vistos, pacientes = set(), {}
+    directorio = not job["autor"]
+    usuarios, pendientes = {}, {}
     avance = time.monotonic()
     for desde, hasta in rp.dividir_periodo(job["desde"], job["hasta"]):
         params = {"fecha_inicial": desde.isoformat(), "fecha_final": hasta.isoformat()}
@@ -144,10 +190,12 @@ def _buscar(job, cliente):
             if cita_id in vistos:
                 continue
             vistos.add(cita_id)
-            autor = _autor(cliente, cita_id)
+            autor = _autor(cliente, cita_id, usuarios, pendientes, directorio=directorio)
             job["revisadas"] += 1
             if not autor:
                 job["sin_autor"] += 1
+            if directorio:
+                job["coincidencias"] = len(usuarios)
             elif autor == job["autor"]:
                 job["coincidencias"] += 1
                 persona = rp.cliente_valido(cita)
@@ -156,9 +204,13 @@ def _buscar(job, cliente):
                     pacientes[uid] = {k: persona.get(k) for k in (
                         "uuid", "nombre", "apellido_paterno", "apellido_materno", "telefono_1")}
             if time.monotonic() - avance >= 4:
-                _progreso(job, "BUSCANDO")
+                _progreso(job, "BUSCANDO", pendientes)
                 avance = time.monotonic()
-    _progreso(job, "PREPARANDO")
+    _progreso(job, "PREPARANDO", pendientes)
+    if directorio:
+        if job["revisadas"] and not usuarios:
+            raise rp.ReservoError("Los historiales consultados no contienen UUID de usuario verificables.")
+        return {}
     if job["revisadas"] and job["sin_autor"] == job["revisadas"]:
         raise rp.ReservoError("Reservo no informó el UUID de creación en ninguna cita. Revisa el historial y los permisos.")
     return {p["telefono_1"]: p for p in pacientes.values()}
@@ -243,7 +295,8 @@ def procesar():
                     pacientes = _buscar(job, cliente)
                 finally:
                     cliente.close()
-                _publicar(job, pacientes)
+                if job["autor"]:
+                    _publicar(job, pacientes)
             if job["base_id"]:
                 reservo_bases.integrar_bases(job["base_id"])
         except Cancelada:
@@ -257,7 +310,8 @@ def procesar():
                     " WHERE id=%s AND activa=1", ("ERROR" if error else "COMPLETADA", error, job["id"]))
         if cur.rowcount:
             auditoria_registrar(job["operador"], "reservo_citas_resultado", str(job["id"]),
-                                error or f"Base {job['base_id'] or 'sin contactos'}")
+                                error or (f"Base {job['base_id'] or 'sin contactos'}" if job["autor"]
+                                          else f"Usuarios detectados: {job['coincidencias']}"))
         return True
 
 

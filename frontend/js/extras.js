@@ -51,20 +51,51 @@
 
   const tabs = [...document.querySelectorAll(".extras-tabs .msg-tab")];
   const apiCitas = "/api/extras/citas-usuario";
+  const apiUsuarios = "/api/extras/usuarios-reservo";
+  let versionDirectorio = 0;
+  async function cargarDirectorio() {
+    const version = ++versionDirectorio;
+    const clinica = $("citasClinica").value;
+    const lista = $("usuariosReservo");
+    mensaje("avisoDirectorio", "");
+    if (!clinica) return;
+    try {
+      const { items } = await pedir(apiUsuarios + "?clinica=" + encodeURIComponent(clinica), "GET", undefined, "");
+      if (version !== versionDirectorio) return;
+      $("totalUsuariosReservo").textContent = `(${items.length})`;
+      lista.replaceChildren(new Option(items.length ? "Selecciona un usuario" : "Todavía no hay usuarios guardados", ""));
+      for (const u of items) {
+        lista.add(new Option(`${u.username || "Sin nombre"} · …${u.usuario_uuid.slice(-8)}`, u.usuario_uuid));
+      }
+      lista.disabled = !items.length;
+      lista.value = items.some(u => u.usuario_uuid === $("citasAutor").value) ? $("citasAutor").value : "";
+    } catch (error) {
+      if (version === versionDirectorio) mensaje("avisoDirectorio", error.message, true);
+    }
+  }
+  $("usuariosReservo").onchange = () => { $("citasAutor").value = $("usuariosReservo").value; };
+  $("citasAutor").oninput = () => { $("usuariosReservo").value = ""; };
   const estados = { PENDIENTE: "En cola", BUSCANDO: "Buscando citas", PREPARANDO: "Validando contactos",
     PUBLICANDO: "Publicando", ERROR: "Error", COMPLETADA: "Completada", CANCELADA: "Cancelada" };
   let sondeo, versionCitas = 0, iniciando = false, recientes = [];
 
   function ofrecerUsuarioAnterior() {
-    const anterior = recientes.find(j => j.clinica === $("citasClinica").value);
+    const anterior = recientes.find(j => j.autor && j.clinica === $("citasClinica").value);
     const boton = $("citasReutilizar");
     boton.hidden = !anterior;
     if (!anterior) return;
     boton.textContent = "Usar último UUID · …" + anterior.autor.slice(-8);
-    boton.onclick = () => { $("citasAutor").value = anterior.autor; };
+    boton.onclick = () => {
+      $("citasAutor").value = anterior.autor;
+      $("usuariosReservo").value = anterior.autor;
+    };
   }
   $("citasClinica").onchange = () => {
     $("citasAutor").value = "";
+    $("totalUsuariosReservo").textContent = "";
+    $("usuariosReservo").disabled = true;
+    $("usuariosReservo").replaceChildren(new Option($("citasClinica").value ? "Cargando usuarios…" : "Primero elige una clínica", ""));
+    cargarDirectorio();
     ofrecerUsuarioAnterior();
   };
 
@@ -108,14 +139,14 @@
     const celda = (titulo, dato) => `<td><span class="extras-etiqueta-movil">${titulo}</span>${escapar(dato)}</td>`;
     const accion = j.area_id ? `<a class="btn btn--ghost" href="pacientes.html?base_reservo=${Number(j.base_id)}">Abrir base</a>`
       : j.activa && !j.base_id ? `<button type="button" class="btn btn--ghost" data-cancelar-citas="${Number(j.id)}">Cancelar</button>` : "—";
-    const estado = j.estado === "COMPLETADA" && !j.base_id ? "Sin contactos válidos" : estados[j.estado];
+    const estado = j.autor && j.estado === "COMPLETADA" && !j.base_id ? "Sin contactos válidos" : estados[j.estado];
     return `<tr><th scope="row">${escapar(j.base_nombre || j.nombre)}
         <small>${escapar(j.clinica)} · ${fecha(j.desde)} — ${fecha(j.hasta)}</small>
-        <small>UUID …${escapar(j.autor.slice(-8))}</small></th>
+        ${j.autor ? `<small>UUID …${escapar(j.autor.slice(-8))}</small>` : ""}</th>
       <td><span class="extras-etiqueta-movil">Estado</span>${escapar(estado)}
         ${j.error ? `<small data-error="true">${escapar(j.error)}</small>` : ""}</td>
-      ${celda("Revisadas", j.revisadas)}${celda("Del usuario", j.coincidencias)}
-      ${celda("Sin autor verificable", j.sin_autor)}${celda("Contactos", j.activa && !j.base_id ? "—" : j.contactos)}
+      ${celda("Revisadas", j.revisadas)}${celda("Resultados", j.coincidencias + (j.autor ? " citas" : " usuarios"))}
+      ${celda("Sin autor verificable", j.sin_autor)}${celda("Contactos", !j.autor || (j.activa && !j.base_id) ? "—" : j.contactos)}
       <td class="extras-fila-acciones">${accion}</td></tr>`;
   }
 
@@ -138,9 +169,10 @@
       recientes = items;
       ofrecerUsuarioAnterior();
       $("listaCitas").innerHTML = items.map(filaCitas).join("") ||
-        '<tr class="extras-vacio"><td colspan="7">Aún no has creado bases por usuario.</td></tr>';
+        '<tr class="extras-vacio"><td colspan="7">Aún no has realizado búsquedas.</td></tr>';
       const activa = items.some(j => j.activa);
-      boton.disabled = activa || iniciando;
+      $("buscarUsuariosReservo").disabled = boton.disabled = activa || iniciando;
+      if (!activa) cargarDirectorio();
       mensaje("estadoCitas", activa ? "La búsqueda continúa en segundo plano. Puedes salir de esta página." : "");
       if (activa && !$("panelCitas").hidden) sondeo = setTimeout(cargarCitas, 5000);
     } catch (error) {
@@ -149,28 +181,37 @@
   }
   $("actualizarCitas").onclick = cargarCitas;
   $("citasDesde").onchange = () => { $("citasHasta").min = $("citasDesde").value; };
-  $("formCitas").onsubmit = async e => {
+  $("buscarUsuariosReservo").onclick = () => iniciarBusqueda(true);
+  $("formCitas").onsubmit = e => {
     e.preventDefault();
+    iniciarBusqueda(false);
+  };
+  async function iniciarBusqueda(directorio) {
     if (iniciando || $("crearBaseCitas").disabled) return;
+    for (const id of ["citasClinica", "citasDesde", "citasHasta"]) {
+      if (!$(id).reportValidity()) return;
+    }
     const autor = $("citasAutor").value.trim();
-    if (!/^[a-zA-Z0-9_-]{1,128}$/.test(autor)) {
+    if (!directorio && !/^[a-zA-Z0-9_-]{1,128}$/.test(autor)) {
       mensaje("estadoCitas", "Revisa el UUID del usuario.", true);
       return;
     }
-    iniciando = $("crearBaseCitas").disabled = true;
+    iniciando = $("buscarUsuariosReservo").disabled = $("crearBaseCitas").disabled = true;
     try {
-      await pedir(apiCitas, "POST", { clinica: $("citasClinica").value, autor,
-        desde: $("citasDesde").value, hasta: $("citasHasta").value, nombre: $("citasNombre").value.trim() }, "");
+      const datosBusqueda = { clinica: $("citasClinica").value,
+        desde: $("citasDesde").value, hasta: $("citasHasta").value };
+      if (!directorio) Object.assign(datosBusqueda, { autor, nombre: $("citasNombre").value.trim() });
+      await pedir(directorio ? apiUsuarios : apiCitas, "POST", datosBusqueda, "");
     } catch (error) {
       mostrarResultadoPrueba(error.message, "error");
     } finally {
       iniciando = false;
       await cargarCitas();
     }
-  };
+  }
   $("listaCitas").onclick = async e => {
     const btn = e.target.closest("[data-cancelar-citas]");
-    if (!btn || !confirm("¿Cancelar la búsqueda sin crear la base?")) return;
+    if (!btn || !confirm("¿Cancelar la búsqueda? Los usuarios ya guardados se conservarán.")) return;
     btn.disabled = true;
     try { await pedir(apiCitas + "/" + btn.dataset.cancelarCitas, "DELETE", undefined, ""); }
     catch (error) { mostrarResultadoPrueba(error.message, "error"); }

@@ -13,7 +13,7 @@
   <link rel="stylesheet" href="css/layout.css?v=navcolor1">
   <link rel="stylesheet" href="css/refinamiento.css?v=merge-frontend1">
   <link rel="stylesheet" href="css/estilo-nuevo.css?v=ui-unslop1">
-  <link rel="stylesheet" href="css/extras.css?v=citas-usuario1">
+  <link rel="stylesheet" href="css/extras.css?v=directorio-reservo1">
   <script src="js/tema.js?v=scrollbar1"></script>
 </head>
 <body data-pagina="extras">
@@ -95,8 +95,8 @@
           <div class="extras-body" role="tabpanel" id="panelCitas" aria-labelledby="tabCitas" hidden>
             <div class="extras-heading">
               <div>
-                <h2>Crear base desde Reservo</h2>
-                <p>Incluye las citas creadas por el usuario en el período consultado, aunque otra persona las haya modificado. Se consideran todos los estados.</p>
+                <h2>Usuarios y citas de Reservo</h2>
+                <p>Elige la clínica y el período para buscar usuarios o crear una base de pacientes.</p>
               </div>
             </div>
             <form id="formCitas">
@@ -106,6 +106,19 @@
                 <div class="field"><label for="citasDesde">Desde</label><input id="citasDesde" type="date" required></div>
                 <div class="field"><label for="citasHasta">Hasta</label><input id="citasHasta" type="date" required></div>
               </div>
+              <section class="directorio-reservo">
+                <div class="extras-heading">
+                  <h3>Directorio de usuarios <span id="totalUsuariosReservo"></span></h3>
+                  <button id="buscarUsuariosReservo" type="button" class="btn btn--ghost" disabled>Buscar y guardar usuarios</button>
+                </div>
+                <p class="field__hint">Guarda a quienes crearon o modificaron citas en el período. Los usuarios de búsquedas anteriores se conservan. Esta acción no crea una base de pacientes.</p>
+                <div class="field"><label for="usuariosReservo">Usuarios guardados de la clínica</label>
+                  <select id="usuariosReservo" disabled><option value="">Primero elige una clínica</option></select></div>
+                <p class="extras-status" id="avisoDirectorio" role="status"></p>
+              </section>
+              <div class="extras-heading"><div><h3>Crear base de pacientes</h3>
+                <p>Selecciona un usuario del directorio o pega su UUID. Solo se incluirán citas que haya creado, en cualquier estado.</p>
+              </div></div>
               <div class="extras-form-grid">
                 <div class="field"><label for="citasAutor">UUID del usuario que agendó</label>
                   <input id="citasAutor" type="text" required maxlength="128" autocomplete="off" placeholder="Pega el UUID del usuario de Reservo">
@@ -121,12 +134,12 @@
             </form>
             <p id="estadoCitas" class="extras-status" role="status"></p>
             <div class="extras-heading">
-              <h3>Mis últimas exportaciones</h3>
+              <h3>Mis últimas búsquedas</h3>
               <button type="button" class="btn btn--ghost" id="actualizarCitas">Actualizar</button>
             </div>
             <div class="tabla-wrap">
               <table class="extras-tabla">
-                <thead><tr><th>Base y período</th><th>Estado</th><th>Revisadas</th><th>Del usuario</th>
+                <thead><tr><th>Búsqueda y período</th><th>Estado</th><th>Revisadas</th><th>Resultados</th>
                   <th>Sin autor verificable</th><th>Contactos</th><th>Acción</th></tr></thead>
                 <tbody id="listaCitas"></tbody>
               </table>
@@ -147,6 +160,6 @@
     <div class="toast extras-toast" id="toastModal" role="status" aria-atomic="true"></div>
   </dialog>
   <script src="js/layout.js?v=reservo-nav2"></script>
-  <script src="js/extras.js?v=citas-usuario1"></script>
+  <script src="js/extras.js?v=directorio-reservo1"></script>
 </body>
 </html>

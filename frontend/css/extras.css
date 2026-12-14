@@ -12,6 +12,10 @@
 #formCitas { display: grid; gap: 1rem; padding-bottom: 1.2rem; border-bottom: 1px solid var(--borde); }
 #formCitas .field { min-width: 0; margin: 0; }
 #formCitas input, #formCitas select { width: 100%; min-width: 0; }
+#formCitas, .directorio-reservo { grid-template-columns: minmax(0, 1fr); }
+.directorio-reservo { display: grid; gap: .7rem; background: var(--panel-2); border: 1px solid var(--borde); border-radius: var(--radio-control); padding: 1rem; }
+.directorio-reservo p { margin: 0; }
+#totalUsuariosReservo { color: var(--texto-suave); font-weight: 400; }
 #panelCitas h3 { margin: 0; font-size: 1.05rem; }
 #listaCitas th { overflow-wrap: anywhere; max-width: 17rem; }
 #listaCitas small { display: block; color: var(--texto-suave); font-weight: 400; }
