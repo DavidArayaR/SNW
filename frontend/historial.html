@@ -194,8 +194,15 @@
         <button type="button" class="hist-entrega-filtro activo" data-filtro-entrega="todos" aria-pressed="true">Todos <span id="totalDetalleMensajes">0</span></button>
         <button type="button" class="hist-entrega-filtro" data-filtro-entrega="no_entregados" aria-pressed="false">No entregados <span id="totalDetalleFallidos">0</span></button>
       </div>
+      <div class="hist-entrega-filtros" role="group" aria-label="Filtrar por respuesta">
+        <button type="button" class="hist-entrega-filtro activo" data-respuesta-detalle="todas" aria-pressed="true">Todas las respuestas <span></span></button>
+        <button type="button" class="hist-entrega-filtro" data-respuesta-detalle="interes" aria-pressed="false">Interesados <span></span></button>
+        <button type="button" class="hist-entrega-filtro" data-respuesta-detalle="no_interesado" aria-pressed="false">No interesados <span></span></button>
+        <button type="button" class="hist-entrega-filtro" data-respuesta-detalle="baja" aria-pressed="false">De baja <span></span></button>
+        <button type="button" class="hist-entrega-filtro" data-respuesta-detalle="pendiente" aria-pressed="false">Sin respuesta <span></span></button>
+      </div>
       <div id="accionesFallidos" class="hist-entrega-acciones" hidden>
-        <label><input type="checkbox" id="seleccionarFallidos"> Seleccionar los errores visibles</label>
+        <label><input type="checkbox" id="seleccionarFallidos"> Seleccionar todos los errores del filtro</label>
         <button type="button" class="btn btn--sm btn--ghost" id="btnMarcarFallidosPendientes" disabled>Marcar como pendientes</button>
       </div>
       <div class="tabla-wrap" id="tablaDetallePacientes">
@@ -327,7 +334,7 @@
 
   <script src="js/layout.js?v=reservo-nav2"></script>
   <script src="js/pass-toggle.js"></script>
-  <script src="js/historial.js?v=audio-preparado1"></script>
+  <script src="js/historial.js?v=detalle-filtros1"></script>
   <script src="vendor/bootstrap/bootstrap.bundle.min.js"></script>
 </body>
 </html>

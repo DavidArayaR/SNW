@@ -273,6 +273,10 @@ let ambienteDetalle = "produccion";
 let areaDetalle = null; // area del envío abierto (para sus mensajes)
 let detalleActual = null;
 let cargaDetalleSecuencia = 0;
+let filtroRespuestaDetalle = "todas";
+let observadorDetalle = null;
+let peticionDetalle = null;
+let erroresFiltrados = [];
 let filasDetalle = [];
 let filtroEntregaDetalle = "todos";
 const seleccionFallidos = new Set();
@@ -612,6 +616,9 @@ tbodyEl.addEventListener("click", async (e) => {
   ambienteDetalle = amb;
   areaDetalle = (envio && envio.area_id != null) ? envio.area_id : (tr.dataset.esp ? Number(tr.dataset.esp) : null);
   detalleActual = { envioId, ambiente: amb, envio };
+  abrirDetalle(envio, []);
+  $("#detalleBody").innerHTML = '<tr><td colspan="5" class="hist-entrega-vacio" role="status">Cargando pacientes…</td></tr>';
+  $("#totalDetalleMensajes").textContent = $("#totalDetalleFallidos").textContent = "…";
   await cargarDetalle();
 });
 
@@ -621,13 +628,16 @@ async function cargarDetalle() {
   const secuencia = ++cargaDetalleSecuencia;
   const btn = $("#btnActualizarDetalle");
   const tabla = $("#tablaDetallePacientes");
+  peticionDetalle?.abort();
+  peticionDetalle = new AbortController();
+  document.querySelectorAll("[data-filtro-entrega], [data-respuesta-detalle]").forEach(b => b.disabled = true);
   btn.disabled = true;
   btn.querySelector("i").classList.add("fa-spin");
   tabla.classList.add("detalle-actualizando");
   tabla.setAttribute("aria-busy", "true");
   try {
-    const r = await fetch(`api/notificaciones/historial/${objetivo.envioId}/detalle?ambiente=${objetivo.ambiente}`, {
-      headers: authHeaders(), cache: "no-store"
+    const r = await fetch(`api/notificaciones/historial/${objetivo.envioId}/detalle?ambiente=${objetivo.ambiente}&compacto=true`, {
+      headers: authHeaders(), cache: "no-store", signal: peticionDetalle.signal
     });
     if (r.status === 401) { window.snwSesionExpirada(); return; }
     if (!r.ok) throw new Error();
@@ -637,10 +647,12 @@ async function cargarDetalle() {
   } catch {
     if (secuencia === cargaDetalleSecuencia) {
       console.error("[historial.js cargarDetalle()]");
+      if (!filasDetalle.length) $("#detalleBody").innerHTML = '<tr><td colspan="5" class="hist-entrega-vacio">No se pudo cargar el detalle. Pulsa Actualizar pacientes para reintentar.</td></tr>';
       toast("No se pudo actualizar la lista de pacientes.", "error");
     }
   } finally {
     if (secuencia === cargaDetalleSecuencia) {
+      document.querySelectorAll("[data-filtro-entrega], [data-respuesta-detalle]").forEach(b => b.disabled = false);
       btn.disabled = false;
       btn.querySelector("i").classList.remove("fa-spin");
       tabla.classList.remove("detalle-actualizando");
@@ -656,7 +668,8 @@ function abrirDetalle(envio, detalle) {
     ? `Pacientes del envío · ${plantilla} · ${centro}${envio?.numero_emisor ? ` (${envio.numero_emisor})` : ""}`
     : `Pacientes del envío · ${centro}`;
 
-  filasDetalle = detalle;
+  const peso = { respondio: 0, no_interesado: 1, baja: 2, pendiente: 3 };
+  filasDetalle = detalle.sort((a, b) => (peso[a.respuesta] ?? 4) - (peso[b.respuesta] ?? 4) || a.id - b.id);
   seleccionFallidos.clear();
   $("#totalDetalleMensajes").textContent = detalle.length;
   $("#totalDetalleFallidos").textContent = detalle.filter(noEntregado).length;
@@ -677,7 +690,19 @@ function estadoEntrega(d) {
   return ["pendiente", "Sin confirmación de entrega"];
 }
 
+function grupoRespuesta(d) {
+  if (d.respuesta === "baja" || d.respuesta === "no_interesado") return d.respuesta;
+  if (d.interesado || d.respuesta_interes) return "interes";
+  return d.respuesta || "pendiente";
+}
+
 function pintarDetalle() {
+  observadorDetalle?.disconnect();
+  observadorDetalle = null;
+  erroresFiltrados = [];
+  $("#accionesFallidos").hidden = true;
+  const tabla = $("#tablaDetallePacientes");
+  tabla.scrollTop = 0;
   const envio = detalleActual?.envio;
   const body = $("#detalleBody");
   body.innerHTML = "";
@@ -691,6 +716,19 @@ function pintarDetalle() {
   const thMsgs = $("#thDetalleMensajes");
   if (thMsgs) thMsgs.hidden = false;
   const cols = 5;
+  const entregas = filtroEntregaDetalle === "no_entregados" ? filasDetalle.filter(noEntregado) : filasDetalle;
+  const conteos = { todas: entregas.length };
+  for (const d of entregas) {
+    const grupo = grupoRespuesta(d);
+    conteos[grupo] = (conteos[grupo] || 0) + 1;
+  }
+  document.querySelectorAll("[data-respuesta-detalle]").forEach(boton => {
+    const grupo = boton.dataset.respuestaDetalle;
+    const activo = grupo === filtroRespuestaDetalle;
+    boton.classList.toggle("activo", activo);
+    boton.setAttribute("aria-pressed", String(activo));
+    boton.querySelector("span").textContent = conteos[grupo] || 0;
+  });
 
   if ((envio?.estado || "") === "rechazado") {
     const c = (envio.comentario ?? "").trim();
@@ -702,53 +740,65 @@ function pintarDetalle() {
     return;
   }
 
-  const visibles = filtroEntregaDetalle === "no_entregados" ? filasDetalle.filter(noEntregado) : filasDetalle;
-  $("#accionesFallidos").hidden = !filasDetalle.some((d) => d.puede_marcar_pendiente);
+  const visibles = filtroRespuestaDetalle === "todas" ? entregas : entregas.filter(d => grupoRespuesta(d) === filtroRespuestaDetalle);
+  erroresFiltrados = visibles.filter(d => d.puede_marcar_pendiente);
+  $("#accionesFallidos").hidden = !erroresFiltrados.length;
   if (!visibles.length) {
-    body.innerHTML = `<tr><td colspan="${cols}" class="hist-entrega-vacio">${filtroEntregaDetalle === "no_entregados" ? "No hay mensajes no entregados en este envío." : "Sin detalle individual registrado."}</td></tr>`;
+    body.innerHTML = `<tr><td colspan="${cols}" class="hist-entrega-vacio">${filasDetalle.length ? "No hay pacientes con estos filtros." : "Sin detalle individual registrado."}</td></tr>`;
   } else {
-    const pesoRespuesta = { respondio: 0, no_interesado: 1, baja: 2, pendiente: 3 };
-    const orden = [...visibles].sort(
-      (x, y) => (pesoRespuesta[x.respuesta] ?? 4) - (pesoRespuesta[y.respuesta] ?? 4) || (x.id - y.id)
-    );
-    for (const d of orden) {
-      const r = d.respuesta ?? "pendiente";
-      const msg = (d.mensaje_respuesta ?? "").trim();
-      const msgHtml = msg
-        ? `<div class="hist-msg${d.respuesta_interes ? " hist-msg--interes" : ""}">«${escaparHtml(msg)}»</div>`
-        : "";
-      const marcaInteres = d.interesado
-        ? `<span class="hist-tag-interes" title="Marcado como interesado">interesado</span>`
-        : "";
-      const verMensajes = d.reagendamiento && d.chat_disponible !== false && d.datos_completos
-        ? `<button type="button" class="btn btn--sm btn--ghost" data-mensajes-reagendar="${Number(d.id)}">Ver mensajes</button>`
-        : d.es_reservo && d.datos_completos
-        ? `<button type="button" class="btn btn--sm btn--ghost" data-mensajes-reservo="${Number(d.id)}">Ver mensajes</button>`
-        : d.paciente_id && d.datos_completos
-        ? `<button type="button" class="btn btn--sm btn--ghost" data-registro-conversacion="${Number(d.id)}" data-mensajes="${Number(d.paciente_id)}">Ver mensajes</button>` : "";
-      const celdaMsgs = `<td class="hist-col-msgs">${verMensajes || "—"}</td>`;
-      const [claseEntrega, textoEntrega] = estadoEntrega(d);
-      const motivo = d.codigo_error === "131042"
-        ? "Error 131042: falta configurar la moneda de la cuenta de WhatsApp Business."
-        : (d.descripcion_error || (d.codigo_error ? `Error ${d.codigo_error}` : ""));
-      const motivoHtml = noEntregado(d) && motivo
-        ? `<div class="hist-entrega-motivo">${escaparHtml(motivo)}</div>` : "";
-      const mensajeHtml = d.datos_completos && d.mensaje_enviado && noEntregado(d)
-        ? `<details class="hist-entrega-mensaje"><summary>Ver mensaje enviado</summary><div>${escaparHtml(d.mensaje_enviado)}</div></details>` : "";
-      const seleccionHtml = d.puede_marcar_pendiente
-        ? `<label class="hist-entrega-seleccion"><input type="checkbox" data-registro-fallido="${Number(d.id)}" ${seleccionFallidos.has(Number(d.id)) ? "checked" : ""}> Seleccionar</label>` : "";
-      const telefono = d.datos_completos ? telefonoEnmascarado(d.numero_telefono) : (d.numero_telefono || "—");
-      const tr = document.createElement("tr");
-      tr.innerHTML =
-        `<td class="campo-nombre">${escaparHtml(inicialesPaciente(d.nombre_paciente))}${marcaInteres}<small class="hist-entrega-telefono">${escaparHtml(telefono)}</small></td>` +
-        `<td><span class="respuesta-badge respuesta-${escaparHtml(r)}">${escaparHtml(respuestaLabel(r))}</span>${msgHtml}</td>` +
-        `<td><span class="hist-entrega-estado hist-entrega-estado--${claseEntrega}">${textoEntrega}</span>${motivoHtml}${mensajeHtml}${seleccionHtml}</td>` +
-        `<td class="campo-fecha">${escaparHtml(d.fecha ?? "—")}</td>` +
-        celdaMsgs;
-      body.appendChild(tr);
+    let inicio = 0;
+    function agregarTramo() {
+      const fragmento = document.createDocumentFragment();
+      const fin = Math.min(inicio + 50, visibles.length);
+      for (; inicio < fin; inicio++) fragmento.append(filaPacienteDetalle(visibles[inicio]));
+      body.append(fragmento);
+      if (inicio < visibles.length) observadorDetalle.observe(body.lastElementChild);
     }
+    observadorDetalle = new IntersectionObserver((entradas, observador) => {
+      if (observador !== observadorDetalle || !entradas.some(e => e.isIntersecting)) return;
+      observador.disconnect();
+      agregarTramo();
+    }, { root: tabla, rootMargin: "300px" });
+    agregarTramo();
   }
   actualizarSeleccionFallidos();
+}
+
+function filaPacienteDetalle(d) {
+  const r = grupoRespuesta(d) === "interes" ? "respondio" : d.respuesta ?? "pendiente";
+  const msg = (d.mensaje_respuesta ?? "").trim();
+  const msgHtml = msg
+    ? `<div class="hist-msg${d.respuesta_interes ? " hist-msg--interes" : ""}">«${escaparHtml(msg)}»</div>`
+    : "";
+  const marcaInteres = grupoRespuesta(d) === "interes"
+    ? `<span class="hist-tag-interes" title="Marcado como interesado">interesado</span>`
+    : "";
+  const verMensajes = d.reagendamiento && d.chat_disponible !== false && d.datos_completos
+    ? `<button type="button" class="btn btn--sm btn--ghost" data-mensajes-reagendar="${Number(d.id)}">Ver mensajes</button>`
+    : d.es_reservo && d.datos_completos
+    ? `<button type="button" class="btn btn--sm btn--ghost" data-mensajes-reservo="${Number(d.id)}">Ver mensajes</button>`
+    : d.paciente_id && d.datos_completos
+    ? `<button type="button" class="btn btn--sm btn--ghost" data-registro-conversacion="${Number(d.id)}" data-mensajes="${Number(d.paciente_id)}">Ver mensajes</button>` : "";
+  const celdaMsgs = `<td class="hist-col-msgs">${verMensajes || "—"}</td>`;
+  const [claseEntrega, textoEntrega] = estadoEntrega(d);
+  const motivo = d.codigo_error === "131042"
+    ? "Error 131042: falta configurar la moneda de la cuenta de WhatsApp Business."
+    : (d.descripcion_error || (d.codigo_error ? `Error ${d.codigo_error}` : ""));
+  const motivoHtml = noEntregado(d) && motivo
+    ? `<div class="hist-entrega-motivo">${escaparHtml(motivo)}</div>` : "";
+  const mensajeHtml = d.datos_completos && d.mensaje_enviado && noEntregado(d)
+    ? `<details class="hist-entrega-mensaje"><summary>Ver mensaje enviado</summary><div>${escaparHtml(d.mensaje_enviado)}</div></details>` : "";
+  const seleccionHtml = d.puede_marcar_pendiente
+    ? `<label class="hist-entrega-seleccion"><input type="checkbox" data-registro-fallido="${Number(d.id)}" ${seleccionFallidos.has(Number(d.id)) ? "checked" : ""}> Seleccionar</label>` : "";
+  const telefono = d.datos_completos ? telefonoEnmascarado(d.numero_telefono) : (d.numero_telefono || "—");
+  const tr = document.createElement("tr");
+  tr.innerHTML =
+    `<td class="campo-nombre">${escaparHtml(inicialesPaciente(d.nombre_paciente))}${marcaInteres}<small class="hist-entrega-telefono">${escaparHtml(telefono)}</small></td>` +
+    `<td><span class="respuesta-badge respuesta-${escaparHtml(r)}">${escaparHtml(respuestaLabel(r))}</span>${msgHtml}</td>` +
+    `<td><span class="hist-entrega-estado hist-entrega-estado--${claseEntrega}">${textoEntrega}</span>${motivoHtml}${mensajeHtml}${seleccionHtml}</td>` +
+    `<td class="campo-fecha">${escaparHtml(d.fecha ?? "—")}</td>` +
+    celdaMsgs;
+  return tr;
 }
 
 function actualizarSeleccionFallidos() {
@@ -756,8 +806,7 @@ function actualizarSeleccionFallidos() {
   const boton = $("#btnMarcarFallidosPendientes");
   boton.disabled = total === 0;
   boton.textContent = total ? `Marcar ${total} como pendiente${total === 1 ? "" : "s"}` : "Marcar como pendientes";
-  const elegibles = (filtroEntregaDetalle === "no_entregados" ? filasDetalle.filter(noEntregado) : filasDetalle)
-    .filter((d) => d.puede_marcar_pendiente);
+  const elegibles = erroresFiltrados;
   $("#seleccionarFallidos").checked = elegibles.length > 0 && elegibles.every((d) => seleccionFallidos.has(Number(d.id)));
 }
 
@@ -766,7 +815,13 @@ function respuestaLabel(r) {
 }
 
 function cerrarDetalle() {
+  peticionDetalle?.abort();
+  observadorDetalle?.disconnect();
+  observadorDetalle = null;
+  erroresFiltrados = [];
+  filtroRespuestaDetalle = "todas";
   $("#modalDetalle").hidden = true;
+  $("#detalleBody").replaceChildren();
   detalleActual = null;
   filasDetalle = [];
   filtroEntregaDetalle = "todos";
@@ -779,9 +834,10 @@ function cerrarDetalle() {
   $("#tablaDetallePacientes").removeAttribute("aria-busy");
 }
 
-document.querySelectorAll("[data-filtro-entrega]").forEach((boton) => {
+document.querySelectorAll("[data-filtro-entrega], [data-respuesta-detalle]").forEach((boton) => {
   boton.addEventListener("click", () => {
-    filtroEntregaDetalle = boton.dataset.filtroEntrega;
+    if (boton.dataset.filtroEntrega) filtroEntregaDetalle = boton.dataset.filtroEntrega;
+    else filtroRespuestaDetalle = boton.dataset.respuestaDetalle;
     seleccionFallidos.clear();
     pintarDetalle();
   });
@@ -797,12 +853,12 @@ $("#detalleBody").addEventListener("change", (e) => {
 });
 
 $("#seleccionarFallidos").addEventListener("change", (e) => {
-  const visibles = filtroEntregaDetalle === "no_entregados" ? filasDetalle.filter(noEntregado) : filasDetalle;
-  visibles.filter((d) => d.puede_marcar_pendiente).forEach((d) => {
+  erroresFiltrados.forEach((d) => {
     if (e.target.checked) seleccionFallidos.add(Number(d.id));
     else seleccionFallidos.delete(Number(d.id));
   });
-  pintarDetalle();
+  $("#detalleBody").querySelectorAll("[data-registro-fallido]").forEach(c => c.checked = e.target.checked);
+  actualizarSeleccionFallidos();
 });
 
 $("#btnMarcarFallidosPendientes").addEventListener("click", () => {

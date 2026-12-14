@@ -780,6 +780,11 @@ def asegurar_tabla_config() -> None:
                         " AND INDEX_NAME='idx_reagendar_lote'")
             if not cur.fetchone():
                 cur.execute("ALTER TABLE paciente_reagendar ADD KEY idx_reagendar_lote (lote_id)")
+            cur.execute("SELECT 1 FROM information_schema.STATISTICS"
+                        " WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='paciente_reagendar'"
+                        " AND COLUMN_NAME='log_envio_id' AND SEQ_IN_INDEX=1 LIMIT 1")
+            if not cur.fetchone():
+                cur.execute("ALTER TABLE paciente_reagendar ADD INDEX idx_reagendar_log (log_envio_id)")
             cur.execute("SELECT INDEX_NAME FROM information_schema.STATISTICS"
                         " WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='paciente_reagendar'"
                         " AND INDEX_NAME='idx_reagendar_telefono'")
@@ -1696,6 +1701,12 @@ def asegurar_tabla_config() -> None:
             if not (cur.fetchone() or {}).get("n"):
                 cur.execute("ALTER TABLE log_envios ADD INDEX idx_log_envio_destinatario"
                             " (envio_id, numero_telefono, id)")
+            cur.execute("SELECT 1 FROM information_schema.STATISTICS"
+                        " WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='log_envios'"
+                        " AND INDEX_NAME='idx_log_paciente_base_plantilla' LIMIT 1")
+            if not cur.fetchone():
+                cur.execute("ALTER TABLE log_envios ADD INDEX idx_log_paciente_base_plantilla"
+                            " (paciente_id, tabla_pacientes, plantilla_clave, id)")
             # Migración única: separar creación y aprobación por tipo de envío
             # sin quitar capacidades a las cuentas que ya las tenían. El
             # marcador evita volver a otorgar permisos que después se revoquen.

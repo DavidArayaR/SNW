@@ -107,6 +107,7 @@ CREATE TABLE IF NOT EXISTS log_envios (
   fecha_hora DATETIME DEFAULT CURRENT_TIMESTAMP,
   INDEX idx_envio (envio_id),
   INDEX idx_paciente (paciente_id),
+  INDEX idx_log_paciente_base_plantilla (paciente_id, tabla_pacientes, plantilla_clave, id),
   INDEX idx_log_resp_tel_fecha (numero_telefono, fecha_hora),
   INDEX idx_log_wa_message_id (whatsapp_message_id(191)),
   INDEX idx_log_area (area_id)
@@ -167,6 +168,7 @@ CREATE TABLE IF NOT EXISTS paciente_reagendar (
   KEY idx_reagendar_centro (centro_codigo, estado_envio),
   KEY idx_reagendar_fecha (fecha, ventana),
   KEY idx_reagendar_wa_id (whatsapp_message_id),
+  KEY idx_reagendar_log (log_envio_id),
   KEY idx_reagendar_lote (lote_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 

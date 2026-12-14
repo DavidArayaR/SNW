@@ -1623,8 +1623,8 @@ def expr_respuesta_efectiva(alias: str = "p", tiene_opt_out: bool = True,
     audio = (
         f"WHEN EXISTS(SELECT 1 FROM log_envios la"
         " JOIN whatsapp_conversaciones_mensajes cm"
-        " ON BINARY cm.wa_phone_id=BINARY la.wa_phone_id"
-        " AND BINARY cm.telefono_paciente=BINARY la.numero_telefono"
+        " ON cm.wa_phone_id=BINARY la.wa_phone_id"
+        " AND cm.telefono_paciente=BINARY la.numero_telefono"
         f" WHERE la.paciente_id={alias}.id AND la.envio_id IS NOT NULL"
         " AND la.estado_envio='enviado' AND cm.tipo='audio' AND cm.recibido>=la.fecha_hora"
         + (f" AND la.tabla_pacientes='{tabla_log}'" if tabla_log else "")
@@ -10778,37 +10778,46 @@ def listar_historial_pagina(q: str = Query("", max_length=100),
     return {"registros": _presentar_historial(filas, sesion), "total": total}
 
 
-def _detalle_historial_reagendar(envio_id: int, sesion: dict) -> list[dict]:
+def _columnas_mensaje_detalle(compacto):
+    # La tabla solo despliega el contenido de los fallos. La ventana de servicio
+    # se comprueba al responder, sin consultar conversaciones por cada destinatario.
+    if compacto:
+        return ("CASE WHEN le.estado_whatsapp='failed' OR le.estado_envio IN ('error','numero_invalido')"
+                " THEN le.mensaje END AS mensaje_enviado,")
+    return ("le.mensaje AS mensaje_enviado,"
+            " EXISTS (SELECT 1 FROM whatsapp_conversaciones_mensajes cm"
+            " WHERE cm.wa_phone_id=BINARY le.wa_phone_id"
+            " AND cm.telefono_paciente=BINARY le.numero_telefono"
+            " AND cm.recibido > DATE_SUB(NOW(), INTERVAL 24 HOUR)"
+            " AND cm.recibido <= NOW()) AS callcenter_ventana_abierta,")
+
+
+def _detalle_historial_reagendar(envio_id: int, sesion: dict, *, compacto=False) -> list[dict]:
     if not _es_privilegiado(sesion):
         raise HTTPException(403, detail="No tienes acceso a este envío de reagendamiento.")
     with conectar("produccion") as conn, conn.cursor() as cur:
         cur.execute(
             "SELECT le.id, le.nombre_paciente, le.numero_telefono, le.estado_envio,"
-            " le.estado_whatsapp, le.mensaje AS mensaje_enviado, le.descripcion_error, le.fecha_hora,"
+            f" le.estado_whatsapp, {_columnas_mensaje_detalle(compacto)} le.descripcion_error, le.fecha_hora,"
             " r.whatsapp_opt_out, r.id AS cita_id, r.centro_codigo,"
-            " EXISTS (SELECT 1 FROM whatsapp_conversaciones_mensajes reciente"
-            " WHERE BINARY reciente.wa_phone_id=BINARY le.wa_phone_id"
-            " AND BINARY reciente.telefono_paciente=BINARY le.numero_telefono"
-            " AND reciente.recibido > DATE_SUB(NOW(), INTERVAL 24 HOUR)"
-            " AND reciente.recibido <= NOW()) AS callcenter_ventana_abierta,"
             " (SELECT i.accion FROM reagendar_interacciones i WHERE i.cita_id=r.id"
             " ORDER BY i.creado_en DESC, i.mensaje_id DESC LIMIT 1) AS ultima_accion,"
             " (SELECT COALESCE(NULLIF(cm.texto,''), CONCAT('[',cm.tipo,']'))"
             " FROM whatsapp_conversaciones_mensajes cm"
-            " WHERE BINARY cm.wa_phone_id=BINARY le.wa_phone_id"
-            " AND BINARY cm.telefono_paciente=BINARY le.numero_telefono"
+            " WHERE cm.wa_phone_id=BINARY le.wa_phone_id"
+            " AND cm.telefono_paciente=BINARY le.numero_telefono"
             " AND cm.recibido >= le.fecha_hora"
             " AND NOT EXISTS (SELECT 1 FROM log_envios nx"
             " WHERE nx.envio_id IS NOT NULL AND nx.id>le.id"
-            " AND BINARY nx.wa_phone_id=BINARY le.wa_phone_id"
-            " AND BINARY nx.numero_telefono=BINARY le.numero_telefono"
+            " AND nx.wa_phone_id=BINARY le.wa_phone_id"
+            " AND nx.numero_telefono=BINARY le.numero_telefono"
             " AND nx.fecha_hora <= cm.recibido)"
             " ORDER BY cm.recibido DESC, cm.mensaje_id DESC LIMIT 1) AS mensaje_respuesta"
             " FROM log_envios le JOIN envios e ON e.id=le.envio_id"
             " LEFT JOIN paciente_reagendar r ON r.log_envio_id=le.id"
             " WHERE le.envio_id=%s AND e.base_datos='paciente_reagendar'"
             " AND NOT EXISTS (SELECT 1 FROM log_envios siguiente WHERE siguiente.envio_id=le.envio_id"
-            " AND BINARY siguiente.numero_telefono=BINARY le.numero_telefono AND siguiente.id>le.id)"
+            " AND siguiente.numero_telefono=BINARY le.numero_telefono AND siguiente.id>le.id)"
             " ORDER BY le.id",
             (envio_id,))
         filas = list(cur.fetchall())
@@ -10828,6 +10837,7 @@ def _detalle_historial_reagendar(envio_id: int, sesion: dict) -> list[dict]:
             " AND r.paciente_telefono_normalizado IS NOT NULL ORDER BY r.id", (envio_id,))
         filas.extend(cur.fetchall())
     completos = tiene_permiso(sesion, "pacientes_ver_datos")
+    permiso_cc = tiene_permiso(sesion, "call_center")
     for fila in filas:
         mensaje = fila.get("mensaje_respuesta") or ""
         accion = fila.pop("ultima_accion", None)
@@ -10836,17 +10846,18 @@ def _detalle_historial_reagendar(envio_id: int, sesion: dict) -> list[dict]:
         interesado = not baja and not desinteres and (
             accion == "REAGENDAR" or paciente_reagendar.es_aceptacion_reagendar(mensaje)
             or es_mensaje_interes(mensaje))
-        puede_enviar = bool(fila.pop("cita_id", None) and not baja and tiene_permiso(sesion, "call_center"))
+        puede_enviar = bool(fila.pop("cita_id", None) and not baja and permiso_cc)
         centro = fila.pop("centro_codigo", None)
         fila.update({"paciente_id": None, "reagendamiento": True,
                      "chat_disponible": fila["id"] > 0,
                      "datos_completos": completos, "interesado": bool(interesado),
                      "respuesta_interes": bool(interesado), "puede_marcar_pendiente": False,
                      "puede_enviar_callcenter": puede_enviar,
-                     "callcenter_ventana_abierta": bool(fila.get("callcenter_ventana_abierta")),
-                     "mensaje_callcenter": _respuesta_sistema("reagendar_derivacion", centro) if puede_enviar else None,
                      "respuesta": "baja" if baja else "no_interesado" if desinteres
                      else "respondio" if mensaje or accion else "pendiente"})
+        if not compacto:
+            fila["callcenter_ventana_abierta"] = bool(fila.get("callcenter_ventana_abierta"))
+            fila["mensaje_callcenter"] = _respuesta_sistema("reagendar_derivacion", centro) if puede_enviar else None
         fila["fecha"] = fila.pop("fecha_hora").strftime("%d-%m-%Y %H:%M")
         codigo = re.search(r"(?<!\d)(1\d{5})(?!\d)", fila.get("descripcion_error") or "")
         fila["codigo_error"] = codigo.group(1) if codigo else None
@@ -11047,7 +11058,7 @@ def transcribir_audio_reagendar(envio_id: int, registro_id: int, body: Transcrib
 
 
 def detalle_historial(envio_id: str, ambiente: str = Query("produccion"),
-                      sesion: dict = Depends(exigir("historial"))):
+                      sesion: dict = Depends(exigir("historial")), compacto: bool = False):
     if str(envio_id).startswith("prog-"):
         # Programado: sin detalle por paciente (aún no se ejecuta o nunca
         # generó lote); el frontend muestra el aviso de vacío.
@@ -11084,16 +11095,19 @@ def detalle_historial(envio_id: str, ambiente: str = Query("produccion"),
             _e = cur.fetchone() or {}
             esp_id_env = _e.get("area_id")
             tabla_env = _e.get("tabla_pacientes")
-    if esp_id_env is not None:
-        if servicio_areas.obtener_area(esp_id_env) is not None:
-            _exigir_area(sesion, esp_id_env)
-        elif not _es_privilegiado(sesion):
-            # Area eliminada: su historial lo ven solo admin/dev.
+    # La autorización solo requiere comprobar el área, sin contar sus pacientes.
+    if not _es_privilegiado(sesion):
+        if esp_id_env is None or esp_id_env not in (sesion.get("area_ids") or []):
             raise HTTPException(403, detail="No tienes acceso a este envío.")
-    elif not _es_privilegiado(sesion):
-        raise HTTPException(403, detail="No tienes acceso a este envío.")
+        with conectar(ambiente) as conn, conn.cursor() as cur:
+            cur.execute("SELECT 1 FROM areas WHERE id=%s", (esp_id_env,))
+            if not cur.fetchone():
+                raise HTTPException(403, detail="No tienes acceso a este envío.")
     if _e.get("base_datos") == "paciente_reagendar":
-        return _detalle_historial_reagendar(reagendar_batches.resolver_envio(envio_id), sesion)
+        lote = reagendar_batches.resolver_envio(envio_id)
+        if compacto:
+            return _detalle_historial_reagendar(lote, sesion, compacto=True)
+        return _detalle_historial_reagendar(lote, sesion)
     if tabla_env == reservo_pacientes.TABLA_LISTA_RESERVO and _e.get("reservo_lista_id"):
         t = reservo_pacientes.TABLA_LISTA_RESERVO
         es_reservo = True
@@ -11122,13 +11136,8 @@ def detalle_historial(envio_id: str, ambiente: str = Query("produccion"),
         cond_r, args_r = "", ()
     sql = (
         "SELECT le.id, le.paciente_id, le.nombre_paciente, le.numero_telefono, le.estado_envio,"
-        " le.estado_whatsapp, le.mensaje AS mensaje_enviado, le.descripcion_error, le.fecha_hora,"
+        f" le.estado_whatsapp, {_columnas_mensaje_detalle(compacto)} le.descripcion_error, le.fecha_hora,"
         " le.centro_codigo, le.wa_phone_id,"
-        " EXISTS (SELECT 1 FROM whatsapp_conversaciones_mensajes cm"
-        " WHERE BINARY cm.wa_phone_id=BINARY le.wa_phone_id"
-        " AND BINARY cm.telefono_paciente=BINARY le.numero_telefono"
-        " AND cm.recibido > DATE_SUB(NOW(), INTERVAL 24 HOUR)"
-        " AND cm.recibido <= NOW()) AS callcenter_ventana_abierta,"
         f" {estado_paciente_expr} AS estado_paciente,"
         "  (SELECT r.mensaje FROM log_envios r"
         "     WHERE r.paciente_id = le.paciente_id AND r.plantilla_clave = 'respuesta'"
@@ -11145,21 +11154,23 @@ def detalle_historial(envio_id: str, ambiente: str = Query("produccion"),
         cur.execute(sql, (*args_r, envio_id))
         filas = cur.fetchall()
     puede_ver_datos = tiene_permiso(sesion, "pacientes_ver_datos")
+    permiso_cc = tiene_permiso(sesion, "call_center")
+    privilegiado = _es_privilegiado(sesion)
     for f in filas:
         f["es_reservo"] = es_reservo
         centro_cc = f.pop("centro_codigo", None)
         emisor_cc = f.pop("wa_phone_id", None)
         f["emisor_respuesta"] = emisor_cc if puede_ver_datos else None
-        f["callcenter_ventana_abierta"] = bool(f.get("callcenter_ventana_abierta"))
-        f["puede_enviar_callcenter"] = bool(tiene_permiso(sesion, "call_center")
-                                             and f.get("paciente_id") and centro_cc)
-        f["mensaje_callcenter"] = (_respuesta_sistema("interes", centro_cc)
-                                   if f["puede_enviar_callcenter"] else None)
+        f["puede_enviar_callcenter"] = bool(permiso_cc and f.get("paciente_id") and centro_cc)
+        if not compacto:
+            f["callcenter_ventana_abierta"] = bool(f.get("callcenter_ventana_abierta"))
+            f["mensaje_callcenter"] = (_respuesta_sistema("interes", centro_cc)
+                                       if f["puede_enviar_callcenter"] else None)
         f["fecha"] = f.pop("fecha_hora").strftime("%d-%m-%Y %H:%M")
         codigo = re.search(r"(?<!\d)(1\d{5})(?!\d)", f.get("descripcion_error") or "")
         f["codigo_error"] = codigo.group(1) if codigo else None
         f["puede_marcar_pendiente"] = bool(
-            _es_privilegiado(sesion) and f.get("paciente_id")
+            privilegiado and f.get("paciente_id")
             and f.get("estado_paciente") in ("enviado", "error")
             and (f.get("estado_whatsapp") == "failed" or f.get("estado_envio") == "error"))
         f["interesado"] = bool(f.get("interesado"))
