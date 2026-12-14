@@ -76,6 +76,7 @@
   $("usuariosReservo").onchange = () => { $("citasAutor").value = $("usuariosReservo").value; };
   $("citasAutor").oninput = () => { $("usuariosReservo").value = ""; };
   const estados = { PENDIENTE: "En cola", BUSCANDO: "Buscando citas", PREPARANDO: "Validando contactos",
+    REINTENTO: "Reintento automático pendiente", INTERRUMPIDA: "Búsqueda interrumpida",
     LISTA: "Lista para transformar", PUBLICANDO: "Creando base", ERROR: "Error", COMPLETADA: "Completada", CANCELADA: "Cancelada" };
   let sondeo, versionCitas = 0, iniciando = false, recientes = [];
 
@@ -137,8 +138,10 @@
 
   function filaCitas(j) {
     const celda = (titulo, dato) => `<td><span class="extras-etiqueta-movil">${titulo}</span>${escapar(dato)}</td>`;
-    const convertir = !j.activa && (j.disponibles || (j.base_id && j.estado === "ERROR"));
+    const convertir = !j.activa && ["LISTA", "ERROR"].includes(j.estado) && (j.disponibles || j.base_id);
     const accion = j.area_id ? `<a class="btn btn--ghost" href="pacientes.html?base_reservo=${Number(j.base_id)}">Abrir base</a>`
+      : j.estado === "INTERRUMPIDA" && j.fecha_pendiente ? `<button type="button" class="btn btn--primary"
+          data-reanudar="${Number(j.id)}" ${recientes.some(item => item.activa) ? "disabled" : ""}>Reanudar</button>`
       : convertir ? `<button type="button" class="btn btn--primary" data-transformar="${Number(j.id)}"
           ${recientes.some(item => item.activa) ? "disabled" : ""}>${j.base_id ? "Reintentar publicación" : "Transformar a base de envío"}</button>`
       : j.estado === "PUBLICANDO" ? "En proceso"
@@ -149,9 +152,10 @@
         <small>${escapar(j.clinica)} · ${fecha(j.desde)} — ${fecha(j.hasta)}</small>
         ${j.autor ? `<small>UUID …${escapar(j.autor.slice(-8))}</small>` : ""}</th>
       <td><span class="extras-etiqueta-movil">Estado</span>${escapar(estado)}
+        ${j.fecha_pendiente ? `<small>${j.estado === "BUSCANDO" ? "Revisando" : "Continuar desde"} ${escapar(fecha(j.fecha_pendiente))}</small>` : ""}
         ${j.error ? `<small data-error="true">${escapar(j.error)}</small>` : ""}</td>
       ${celda("Revisadas", j.revisadas)}${celda("Resultados", j.coincidencias + (j.autor ? " citas" : " usuarios"))}
-      ${celda("Sin autor verificable", j.sin_autor)}${celda("Contactos", !j.autor || (j.activa && !j.base_id) ? "—" : j.base_id ? j.contactos : j.disponibles)}
+      ${celda("Sin autor verificable", j.sin_autor)}${celda("Contactos", !j.autor ? "—" : j.base_id ? j.contactos : j.disponibles)}
       <td class="extras-fila-acciones">${accion}</td></tr>`;
   }
 
@@ -215,6 +219,15 @@
     }
   }
   $("listaCitas").onclick = async e => {
+    const reanudar = e.target.closest("[data-reanudar]");
+    if (reanudar) {
+      reanudar.disabled = true;
+      try {
+        await pedir(apiCitas + "/" + reanudar.dataset.reanudar + "/reanudar", "POST", {}, "");
+      } catch (error) { mostrarResultadoPrueba(error.message, "error"); }
+      await cargarCitas();
+      return;
+    }
     const transformar = e.target.closest("[data-transformar]");
     if (transformar) {
       transformar.disabled = true;

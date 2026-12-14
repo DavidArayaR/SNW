@@ -6176,6 +6176,10 @@ def estado_citas_usuario(sesion: dict = Depends(solo_admin)):
     return citas_usuario.estado(sesion["usuario"])
 
 
+def reanudar_citas_usuario(job_id: int, sesion: dict = Depends(solo_admin)):
+    return citas_usuario.reanudar(job_id, sesion["usuario"])
+
+
 def transformar_citas_usuario(job_id: int, sesion: dict = Depends(solo_admin)):
     return citas_usuario.transformar(job_id, sesion["usuario"])
 
