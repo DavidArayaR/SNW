@@ -321,7 +321,7 @@ async def _resolver_pagina(cliente, job, pagina, vistos, cur, guardar):
                 if tareas:
                     pendientes = set(tareas.values())
                     while pendientes:
-                        _, pendientes = await asyncio.wait(pendientes, timeout=4)
+                        _, pendientes = await asyncio.wait(pendientes, timeout=cliente.guardado)
                         if pendientes:
                             guardar()
                 fallo = None
@@ -383,7 +383,7 @@ async def _buscar(job, cliente, cur):
                         job["coincidencias"] = len(usuarios)
                     elif autor == job["autor"]:
                         job["coincidencias"] += 1
-                    if len(pacientes) >= 100 or time.monotonic() - avance >= 4:
+                    if len(pacientes) >= cliente.lote or time.monotonic() - avance >= cliente.guardado:
                         guardar()
                         avance = time.monotonic()
         except rp.ReservoError:

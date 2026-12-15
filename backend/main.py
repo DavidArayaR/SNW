@@ -2,6 +2,7 @@
 
 import datetime
 import contextvars
+from contextlib import nullcontext
 from concurrent.futures import ThreadPoolExecutor
 import csv as _csv
 import hashlib
@@ -99,6 +100,10 @@ from snw.reagendamiento import paciente_reagendar
 from snw.reagendamiento import reagendar_batches
 from snw.reservo import reservo_pacientes, citas_usuario
 from snw.rendimiento import loop_metricas, procesamiento
+from snw.mensajeria import cola
+from snw.mensajeria.resultados import Resultados
+from snw.infraestructura import rendimiento as limites, procesos
+import db as almacenamiento
 from snw.reservo import recuperacion_pacientes
 from snw.reservo import reservo_bases
 from snw.seguridad import retencion_datos
@@ -190,7 +195,8 @@ def documentacion_redoc(_dev: dict = Depends(exigir_desarrollador_documentacion)
 
 
 # Crea/siembra la tabla `configuracion` al arrancar
-asegurar_tabla_config()
+if not procesos.secundario and __name__ != "__mp_main__":
+    asegurar_tabla_config()
 
 
 @app.middleware("http")
@@ -401,7 +407,8 @@ def _purgar_sesiones_expiradas() -> None:
         guardar_sesiones()
 
 
-_purgar_sesiones_expiradas()
+if not procesos.secundario and __name__ != "__mp_main__":
+    _purgar_sesiones_expiradas()
 
 
 def sesion_actual(request: Request) -> dict:
@@ -4185,7 +4192,7 @@ def _detener_jobs_plantilla_no_aprobada(p: dict, estado: str | None) -> None:
     if plantilla_id is None and not meta_id:
         return
     with JOBS_LOCK:
-        for job in JOBS.values():
+        for jid, job in {**cola.consultar(), **JOBS}.items():
             if job.get("estado") in ("completado", "cancelado", "error"):
                 continue
             plantilla_job = job.get("plantilla") or {}
@@ -4194,6 +4201,8 @@ def _detener_jobs_plantilla_no_aprobada(p: dict, estado: str | None) -> None:
                 or (meta_id and plantilla_job.get("whatsapp_template_id") == meta_id)
             )
             if coincide:
+                if jid not in JOBS:
+                    cola.controlar(jid, "cancelar")
                 job["cancelado"] = True
                 if estado == "PAUSED":
                     motivo = "Meta pausó esta plantilla."
@@ -4325,7 +4334,8 @@ def _programar_revision_plantillas(demora_seg: float | None = None) -> None:
     timer.start()
 
 
-_programar_revision_plantillas(demora_seg=20)
+if not procesos.secundario and __name__ != "__mp_main__":
+    _programar_revision_plantillas(demora_seg=20)
 
 
 def _texto_desde_componentes(components: list) -> str:
@@ -5656,6 +5666,7 @@ def obtener_configuracion(ambiente: str | None = Query(None),
     try:
         valores = leer_config(ambiente)
         cfg_apps = config_all(refresh=True)
+        valores["progreso_segundos"] = limites.valor(cfg_apps, "progreso_segundos")
         valores["app_id_meta_por_clinica"] = {
             codigo: bool(app_id_centro(codigo, cfg_apps))
             for codigo in catalogo_centros(cfg_apps)
@@ -5725,6 +5736,7 @@ def actualizar_configuracion(body: ConfigIn, sesion: dict = Depends(solo_dev)):
 #  Página de Configuración (solo admin): ver y editar TODAS las claves.
 # ---------------------------------------------------------------------------
 _CONFIG_SECCIONES = [
+    limites.SECCION,
     {
         "id": "app", "titulo": "Aplicación", "icono": "fa-sliders",
         "campos": [
@@ -6630,7 +6642,7 @@ class ClinicaEstadoIn(BaseModel):
 def _comprobar_clinica_sin_envios(codigo: str, accion: str) -> None:
     with JOBS_LOCK:
         ocupado = any((job.get("emisor") or {}).get("codigo") == codigo and
-                      job.get("estado") in ESTADOS_ENVIO_EN_CURSO for job in JOBS.values())
+                      job.get("estado") in ESTADOS_ENVIO_EN_CURSO for job in (*JOBS.values(), *cola.consultar().values()))
         ocupado = ocupado or any(pend.get("estado") == "pendiente" and
                                  (pend.get("emisor") or {}).get("codigo") == codigo
                                  for pend in PENDIENTES.values())
@@ -6727,6 +6739,12 @@ def actualizar_configuracion_completa(body: ConfigTodoIn, sesion: dict = Depends
                 and clave not in claves_respuestas:
             raise HTTPException(400, detail=f"Clave de configuración desconocida: «{clave}»")
         v = "" if valor is None else str(valor).strip()
+        if clave in limites.LIMITES:
+            _, minimo, maximo, etiqueta = limites.LIMITES[clave]
+            if not re.fullmatch(r"[0-9]{1,4}", v) or not minimo <= int(v) <= maximo:
+                raise HTTPException(422, detail=f"{etiqueta}. Usa un entero entre {minimo} y {maximo}.")
+        if clave == "procesos_separados" and v not in ("true", "false"):
+            raise HTTPException(422, detail="Selecciona si se deben separar los procesos.")
         if clave in claves_umbral and v and not recuperacion_pacientes.umbral_valido(v):
             raise HTTPException(422, detail="El umbral de recuperación debe estar entre 1 y 120 meses.")
         if clave in CLAVES_TOKEN_RESERVO:
@@ -7149,7 +7167,7 @@ def _envio_en_curso(ambiente: str) -> dict | None:
     None si no hay ninguno. El bloqueo es POR BASE: un envío en producción no
     impide iniciar otro en desarrollo (y al revés), y cada area
     (`pacientes_<slug>`) es su propia base. Se llama SIEMPRE bajo JOBS_LOCK."""
-    for job in JOBS.values():
+    for job in (*JOBS.values(), *cola.consultar().values()):
         if job.get("estado") in ESTADOS_ENVIO_EN_CURSO and job.get("base", job.get("ambiente")) == ambiente:
             return job
     return None
@@ -7602,6 +7620,21 @@ def actualizar_envio_batch(envio_id, ambiente, enviados=None, fallidos=None,
             return
 
 
+def _encolar_o_iniciar(job_id, background_tasks):
+    if not cola.habilitada or JOBS[job_id].get("metodo") != "api_oficial":
+        background_tasks.add_task(procesar_job, job_id)
+        return
+    job = JOBS[job_id]
+    try:
+        cola.encolar(job_id, job)
+    except Exception:
+        actualizar_envio_batch(job["envio_id"], job["ambiente"], estado="error")
+        raise
+    finally:
+        with JOBS_LOCK:
+            JOBS.pop(job_id, None)
+
+
 def procesar_job(job_id: str) -> None:
     """Wrapper: garantiza que cualquier error del envío quede en consola y
     marque el job como fallido en vez de morir en silencio."""
@@ -7678,7 +7711,7 @@ def _paciente_habilitado_antes_de_enviar(paciente_id: int, telefono: str,
                                           *, programado_id: int | None = None) -> bool:
     """Revalida bajas, borrados y envíos previos antes del despacho."""
     try:
-        with conectar(ambiente) as conn, conn.cursor() as cur:
+        with almacenamiento.conectar_rapido(ambiente) as conn, conn.cursor() as cur:
             cond = "id = %(paciente_id)s AND NOT " + reservas_programadas.existe_reserva_sql(
                 "%(telefono_destino)s", "%(programado_id)s")
             params = {"paciente_id": paciente_id, "telefono_destino": normalizar_telefono(telefono),
@@ -7695,14 +7728,15 @@ def _paciente_habilitado_antes_de_enviar(paciente_id: int, telefono: str,
         return False
 
 
-def _procesar_job_api_concurrente(job_id: str, canal: MotorApiOficial) -> None:
+def _procesar_job_api_concurrente(job_id: str, canal: MotorApiOficial, job=None) -> None:
     """Despacha una campaña por lotes acotados, sin perder resultados en vuelo.
 
     Pausa/cancelación detienen nuevas solicitudes. Ante una respuesta incierta
     se detiene el despacho y se registran las respuestas ya iniciadas; jamás
     se reintenta automáticamente el destinatario incierto.
     """
-    job = JOBS[job_id]
+    job = job if job is not None else JOBS[job_id]
+    durable = job.get("durable", False)
     amb = job["ambiente"]
     tabla_area = job.get("tabla_area")
     tabla = tabla_area or tabla_pacientes(amb)
@@ -7711,7 +7745,7 @@ def _procesar_job_api_concurrente(job_id: str, canal: MotorApiOficial) -> None:
     clave = (plantilla or {}).get("clave")
     envio_id = job.get("envio_id")
     area_id = job.get("area_id")
-    destinatarios = job["destinatarios"]
+    destinatarios = iter(job["destinatarios"])
     try:
         reglas = politica_despacho(emisor["phoneNumberId"])
         trabajadores = min(MAX_SOLICITUDES_SIMULTANEAS_POR_NUMERO, max(1, int(reglas["mps"])))
@@ -7726,6 +7760,8 @@ def _procesar_job_api_concurrente(job_id: str, canal: MotorApiOficial) -> None:
 
     def activo() -> bool:
         while job.get("pausado") and not job.get("cancelado") and not detener.is_set():
+            if durable and cola.deteniendo.is_set():
+                return False
             job["estado"] = "pausado"
             time.sleep(0.2)
         if job.get("cancelado") or detener.is_set():
@@ -7737,6 +7773,8 @@ def _procesar_job_api_concurrente(job_id: str, canal: MotorApiOficial) -> None:
         with JOBS_LOCK:
             job["fallidos"] += 1
             job["errores"].append({"id": d["id"], "detalle": motivo})
+        if durable and not d.get("confirmado"):
+            cola.terminar_turno(job_id, d["id"], "error")
         if registrar:
             registrar_historial(d["id"], d["nombre"], d["telefono"], clave,
                                 d["mensaje"], "error", motivo, ambiente=amb,
@@ -7744,6 +7782,9 @@ def _procesar_job_api_concurrente(job_id: str, canal: MotorApiOficial) -> None:
                                 tabla_pacientes=tabla_area, emisor=emisor)
 
     def trabajador(d: dict) -> None:
+        if durable and job.get("pausado"):
+            job["cedido"] = True
+            return
         if not activo():
             return
         while not cupo_emisor.acquire(timeout=0.2):
@@ -7768,6 +7809,19 @@ def _procesar_job_api_concurrente(job_id: str, canal: MotorApiOficial) -> None:
                 return
             if not activo():
                 return
+            if durable:
+                while not cola.iniciar(job_id, d["id"]):
+                    if cola.deteniendo.is_set():
+                        return
+                    control = cola.consultar(job_id).get(job_id)
+                    if not control or control["cancelado"]:
+                        job["cancelado"] = True
+                        return
+                    if not control["pausado"]:
+                        raise RuntimeError("No se pudo confirmar la reserva del destinatario")
+                    if not activo():
+                        return
+                    time.sleep(.2)
             try:
                 ok, message_id, error = canal.enviar(
                     d["telefono"], d["mensaje"], plantilla=plantilla,
@@ -7794,11 +7848,15 @@ def _procesar_job_api_concurrente(job_id: str, canal: MotorApiOficial) -> None:
         if esta_suprimido(d["telefono"]):
             fallido(d, "Número suprimido")
             return
-        registrar_historial(d["id"], d["nombre"], d["telefono"], clave,
-                            d["mensaje"], "enviado" if ok else "error", error,
-                            ambiente=amb, envio_id=envio_id,
-                            whatsapp_message_id=message_id if ok else None,
-                            area_id=area_id, tabla_pacientes=tabla_area, emisor=emisor)
+        if durable:
+            escritor.confirmar(d, ok, message_id, error)
+            d["confirmado"] = True
+        else:
+            registrar_historial(d["id"], d["nombre"], d["telefono"], clave,
+                                d["mensaje"], "enviado" if ok else "error", error,
+                                ambiente=amb, envio_id=envio_id,
+                                whatsapp_message_id=message_id if ok else None,
+                                area_id=area_id, tabla_pacientes=tabla_area, emisor=emisor)
         if ok:
             with JOBS_LOCK:
                 job["enviados"] += 1
@@ -7808,23 +7866,25 @@ def _procesar_job_api_concurrente(job_id: str, canal: MotorApiOficial) -> None:
                     marcas.pop(0)
         else:
             fallido(d, error or "Meta rechazó el mensaje")
+        if durable:
+            return
         actualizar_estado_paciente(d["id"], "enviado" if ok else "error", amb,
                                   tabla=tabla_area, whatsapp_message_id=message_id if ok else None)
         if ok:
             limpiar_interes_paciente(d["id"], amb, tabla=tabla_area)
-    siguiente = 0
     asignacion = threading.Lock()
 
     def consumir_destinatarios() -> None:
-        nonlocal siguiente
         with canal.reutilizar_ciclo():
             while not detener.is_set() and not job.get("cancelado"):
-                with asignacion:
-                    if siguiente >= len(destinatarios):
-                        return
-                    destinatario = destinatarios[siguiente]
-                    siguiente += 1
+                if durable and (cola.deteniendo.is_set() or job.get("pausado")):
+                    job["cedido"] = True
+                    return
                 try:
+                    with asignacion:
+                        destinatario = next(destinatarios, None)
+                        if destinatario is None:
+                            return
                     trabajador(destinatario)
                 except Exception as exc:
                     log_error(f"procesar_job {job_id}: trabajador", exc)
@@ -7833,11 +7893,12 @@ def _procesar_job_api_concurrente(job_id: str, canal: MotorApiOficial) -> None:
                     detener.set()
                     return
 
-    with canal.servicio.cliente_compartido_envio(continuar=activo):
+    resultados = Resultados(job_id, job, tabla) if durable else nullcontext()
+    with resultados as escritor, canal.servicio.cliente_compartido_envio(continuar=activo):
         with ThreadPoolExecutor(max_workers=trabajadores) as pool:
             # El contexto enlaza los errores del trabajador con el log del lote.
             futuros = [pool.submit(contextvars.copy_context().run, consumir_destinatarios)
-                       for _ in range(min(trabajadores, len(destinatarios)))]
+                       for _ in range(trabajadores)]
             for futuro in futuros:
                 futuro.result()
     job["actual"] = ""
@@ -7848,9 +7909,10 @@ def _procesar_job_api_concurrente(job_id: str, canal: MotorApiOficial) -> None:
         job["detalle"] = job.get("cancelado_motivo") or "Cancelado por el usuario"
     else:
         job["estado"] = "error" if job["fallidos"] and not job["enviados"] else "completado"
-    actualizar_envio_batch(envio_id, amb, enviados=job["enviados"],
-                          fallidos=job["fallidos"], invalidos=job.get("invalidos"),
-                          estado=job["estado"])
+    if not durable:
+        actualizar_envio_batch(envio_id, amb, enviados=job["enviados"],
+                              fallidos=job["fallidos"], invalidos=job.get("invalidos"),
+                              estado=job["estado"])
 
 
 def _procesar_job(job_id: str) -> None:
@@ -7859,6 +7921,8 @@ def _procesar_job(job_id: str) -> None:
     t_esp = job.get("tabla_area")
     esp_id = job.get("area_id")
     cfg = leer_config()
+    if job.get("metodo") and cfg.get("metodo_envio") != job["metodo"]:
+        raise RuntimeError("El método de envío cambió después de iniciar la campaña")
     emisor = job.get("emisor") or {}
     if not _emisor_vigente(emisor):
         job["estado"] = "error"
@@ -8199,6 +8263,7 @@ def iniciar_envio(body: EnvioIn, background_tasks: BackgroundTasks,
         filas = cur.fetchall()
 
     rechazados: list[dict] = []
+    metodo = config_get("metodo_envio") if cola.habilitada else None
     destinatarios: list[dict] = []
 
     for p in filas:
@@ -8233,6 +8298,10 @@ def iniciar_envio(body: EnvioIn, background_tasks: BackgroundTasks,
                                 ambiente=amb)
             continue
 
+        if metodo == "api_oficial":
+            # El worker vuelve a leer la ficha por lote y personaliza al enviar.
+            destinatarios.append({"id": p["id"], "telefono": telefono})
+            continue
         destinatarios.append({
             "id": p["id"],
             "nombre": nombre_completo,
@@ -8319,12 +8388,10 @@ def iniciar_envio(body: EnvioIn, background_tasks: BackgroundTasks,
             "emisor": emisor,
             "ambiente": amb,
             "base": base_job,
+            "metodo": metodo,
             "area_id": (esp["id"] if esp else None),
             "tabla_area": t_esp,
-            "plantilla": {"id": plantilla["id"], "clave": plantilla["clave"],
-                          "nombre": plantilla["nombre"], "texto": plantilla["texto"],
-                          "whatsapp_template": plantilla.get("whatsapp_template"),
-                          "whatsapp_template_lang": plantilla.get("whatsapp_template_lang")},
+            "plantilla": plantilla,
             "destinatarios": destinatarios,
             "rechazados": rechazados,
             "estado": "pendiente",
@@ -8399,6 +8466,7 @@ def iniciar_envio(body: EnvioIn, background_tasks: BackgroundTasks,
             "detalle": "",
             "ambiente": amb,
             "base": base_job,
+            "metodo": metodo,
             "area_id": (esp["id"] if esp else None),
             "tabla_area": t_esp,
             "plantilla": plantilla,
@@ -8410,7 +8478,7 @@ def iniciar_envio(body: EnvioIn, background_tasks: BackgroundTasks,
             "nombre_enviador": sesion.get("nombre", "Usuario"),
         }
 
-    background_tasks.add_task(procesar_job, job_id)
+    _encolar_o_iniciar(job_id, background_tasks)
     return {"requiere_confirmacion": False, "iniciado": True, "job_id": job_id, "total": len(destinatarios),
             "ambiente": amb,
             "rechazados": _rechazados_visibles(rechazados, t_esp or nombre_base(amb), sesion),
@@ -8580,6 +8648,7 @@ def confirmar_envio(token: str, background_tasks: BackgroundTasks, sesion: dict 
             "detalle": "",
             "ambiente": pend["ambiente"],
             "base": pend.get("base", pend["ambiente"]),
+            "metodo": pend.get("metodo"),
             "area_id": pend.get("area_id"),
             "tabla_area": pend.get("tabla_area"),
             "plantilla": pend["plantilla"],
@@ -8590,7 +8659,7 @@ def confirmar_envio(token: str, background_tasks: BackgroundTasks, sesion: dict 
             "nombre_enviador": pend.get("nombre_enviador", "Usuario"),
         }
     actualizar_envio_batch(pend.get("envio_id"), pend["ambiente"], estado="en_proceso")
-    background_tasks.add_task(procesar_job, job_id)
+    _encolar_o_iniciar(job_id, background_tasks)
     return HTMLResponse(f"""
 <html><head><meta charset='utf-8'><title>Envío confirmado</title></head>
 <body style='font-family: Segoe UI, Arial; text-align:center; padding:40px; background:#f0f2f5;'>
@@ -8791,7 +8860,7 @@ def contar_destinatarios(body: DestinosIn, sesion: dict = Depends(exigir("mensaj
 
 
 def estado_job(job_id: str, sesion: dict = Depends(exigir("mensajeria"))):
-    job = JOBS.get(job_id)
+    job = JOBS.get(job_id) or cola.consultar(job_id).get(job_id)
     if job is None:
         raise HTTPException(404, detail="Envío no encontrado")
     if job.get("ambiente") == "desarrollo" and job.get("area_id") is None:
@@ -8801,7 +8870,10 @@ def estado_job(job_id: str, sesion: dict = Depends(exigir("mensajeria"))):
                  if k not in ("destinatarios", "actual", "errores", "aceptados_ultimos")}
     marcas = [t for t in (job.get("aceptados_ultimos") or [])
               if t >= time.monotonic() - 60]
-    if len(marcas) >= 2 and job.get("estado") == "en_proceso":
+    if "velocidad_mps" in job:
+        velocidad = job["velocidad_mps"]
+        respuesta["eta_segundos"] = round(max(0,job["total"]-job["enviados"]-job["fallidos"])/velocidad) if velocidad else None
+    elif len(marcas) >= 2 and job.get("estado") == "en_proceso":
         segundos = max(1, marcas[-1] - marcas[0])
         velocidad = (len(marcas) - 1) / segundos
         respuesta["velocidad_mps"] = round(velocidad, 1)
@@ -8811,7 +8883,9 @@ def estado_job(job_id: str, sesion: dict = Depends(exigir("mensajeria"))):
         respuesta["velocidad_mps"] = None
         respuesta["eta_segundos"] = None
     if respuesta.get("estado") == "error":
-        respuesta["detalle"] = "Error interno del envío. Revisa el registro del servidor."
+        incierto = "Resultado incierto. Comprueba la entrega en Meta antes de reenviar."
+        if respuesta.get("detalle") != incierto:
+            respuesta["detalle"] = "Error interno del envío. Revisa el registro del servidor."
     return respuesta
 
 
@@ -8819,21 +8893,27 @@ def _aceptados_job_ultimo_segundo(job: dict | None, ahora: float) -> int:
     """Mensajes aceptados por Meta en los últimos 1 s de un envío activo."""
     if not job or job.get("estado") != "en_proceso":
         return 0
+    if "segundo" in job:
+        return job["segundo"]
     return sum(ahora - 1 < t <= ahora for t in job.get("aceptados_ultimos") or ())
 
 
 def _ritmo_job_10s(job: dict | None, ahora: float) -> float:
     if not job or job.get("estado") != "en_proceso":
         return 0.0
+    if "velocidad_mps" in job:
+        return job["velocidad_mps"]
     return sum(ahora - 10 < marca <= ahora for marca in job.get("aceptados_ultimos") or ()) / 10
 
 
-def envios_en_progreso(sesion: dict = Depends(exigir("mensajeria"))):
+def envios_en_progreso(sesion: dict = Depends(exigir("mensajeria")), response: Response = None):
     """Jobs manuales, programados activos y lotes de reagendamiento iniciados.
 
     Visibilidad: admin/dev/supervisor todo; usuario solo lo suyo y su área.
     Reagendamientos: solo admin/dev, como la gestión de sus pacientes.
     """
+    if response is not None:
+        response.headers["X-SNW-Progreso"] = str(limites.valor(config_all(), "progreso_segundos"))
     ver_todo = _es_privilegiado(sesion) or sesion.get("rol") == "supervisor"
     yo = (sesion.get("usuario") or "").strip().lower()
     mias = set(sesion.get("area_ids") or [])
@@ -8842,6 +8922,7 @@ def envios_en_progreso(sesion: dict = Depends(exigir("mensajeria"))):
     items = []
     with JOBS_LOCK:
         jobs = {jid: dict(j) for jid, j in JOBS.items() if j.get("estado") in ESTADOS_ENVIO_EN_CURSO}
+    jobs.update(cola.consultar())
     areas_jobs = sorted({j["area_id"] for j in jobs.values() if j.get("area_id") is not None})
     with conectar() as conn, conn.cursor() as cur:
         cur.execute(
@@ -8950,7 +9031,7 @@ def _puede_controlar_job(sesion: dict, job: dict) -> bool:
 
 
 def cancelar_job(job_id: str, sesion: dict = Depends(exigir("envios_cancelar"))):
-    job = JOBS.get(job_id)
+    job = JOBS.get(job_id) or cola.consultar(job_id).get(job_id)
     if job is None:
         raise HTTPException(404, detail="Envío no encontrado")
     if not _puede_controlar_job(sesion, job):
@@ -8959,13 +9040,15 @@ def cancelar_job(job_id: str, sesion: dict = Depends(exigir("envios_cancelar")))
         _exigir_base_desarrollo(sesion, "desarrollo")
     if job.get("estado") in ("completado", "cancelado", "error"):
         return {"ok": False, "estado": job.get("estado"), "detail": "El envío ya finalizó"}
+    if job_id not in JOBS:
+        cola.controlar(job_id, "cancelar")
     job["cancelado"] = True
     return {"ok": True, "estado": "cancelado"}
 
 
 def pausar_job(job_id: str, sesion: dict = Depends(exigir("envios_cancelar"))):
     with JOBS_LOCK:
-        job = JOBS.get(job_id)
+        job = JOBS.get(job_id) or cola.consultar(job_id).get(job_id)
         if job is None:
             raise HTTPException(404, detail="Envío no encontrado")
         if not _puede_controlar_job(sesion, job):
@@ -8974,6 +9057,8 @@ def pausar_job(job_id: str, sesion: dict = Depends(exigir("envios_cancelar"))):
             _exigir_base_desarrollo(sesion, "desarrollo")
         if job.get("estado") in ("completado", "cancelado", "error"):
             return {"ok": False, "estado": job.get("estado"), "detail": "El envío ya finalizó"}
+        if job_id not in JOBS:
+            cola.controlar(job_id, "pausa")
         job["pausado"] = True
         job["estado"] = "pausado"
     return {"ok": True, "estado": "pausado"}
@@ -8981,7 +9066,7 @@ def pausar_job(job_id: str, sesion: dict = Depends(exigir("envios_cancelar"))):
 
 def reanudar_job(job_id: str, sesion: dict = Depends(exigir("envios_cancelar"))):
     with JOBS_LOCK:
-        job = JOBS.get(job_id)
+        job = JOBS.get(job_id) or cola.consultar(job_id).get(job_id)
         if job is None:
             raise HTTPException(404, detail="Envío no encontrado")
         if not _puede_controlar_job(sesion, job):
@@ -8990,6 +9075,8 @@ def reanudar_job(job_id: str, sesion: dict = Depends(exigir("envios_cancelar")))
             _exigir_base_desarrollo(sesion, "desarrollo")
         if job.get("estado") in ("completado", "cancelado", "error"):
             return {"ok": False, "estado": job.get("estado"), "detail": "El envío ya finalizó"}
+        if job_id not in JOBS:
+            cola.controlar(job_id, "activo")
         job["pausado"] = False
         job["estado"] = "en_proceso"
     return {"ok": True, "estado": "en_proceso"}
@@ -10011,6 +10098,11 @@ def _ejecutar_programado(f: dict) -> None:
     if not job_id:
         _marcar_prog(f["id"], "error", "Sin destinatarios disponibles")
         return
+    if job_id not in JOBS:
+        if excluidos:
+            _avisar_creador_prog(f, f"{len(excluidos)} pacientes excluidos al revalidar el envío.",
+                                 titulo="Tu envío programado inició con menos destinatarios")
+        return
     if excluidos:
         JOBS[job_id]["nota_programado"] = (
             f"{len(excluidos)} de {len(cohorte)} destinatarios preelegidos quedaron fuera "
@@ -10054,7 +10146,7 @@ async def _loop_programados() -> None:
     await asyncio.sleep(10)
     while True:
         try:
-            _revisar_programados()
+            await asyncio.to_thread(_revisar_programados)
         except Exception as e:
             log_error("scheduler programados", e)
         await asyncio.sleep(30)
@@ -10317,6 +10409,9 @@ def _recuperar_intereses_envio_265() -> None:
         log_error("recuperación de interesados del envío 265", exc, solo_tipo=True)
 
 
+_tareas_locales = []
+
+
 @app.on_event("startup")
 async def _arrancar_scheduler_programados() -> None:
     instalar_registro_errores()
@@ -10334,28 +10429,51 @@ async def _arrancar_scheduler_programados() -> None:
         await asyncio.to_thread(retencion_datos.asegurar_esquema)
     except Exception as exc:
         log_error("preparar esquema de retención de datos", exc)
-    asyncio.create_task(loop_metricas())
-    asyncio.create_task(_loop_retencion_datos())
-    asyncio.create_task(sincronizar_estados.loop_diario())
-    asyncio.create_task(prepago.loop_recordatorios())
-    asyncio.create_task(_loop_programados())
-    asyncio.create_task(_loop_ventanas_consulta())
-    asyncio.create_task(_loop_supresion())
-    asyncio.create_task(_loop_reagendar())
-    try:
-        esquema_reservo_listo = await asyncio.to_thread(reservo_pacientes.tablas_disponibles)
-    except Exception as exc:
-        log_error("verificar esquema de pacientes Reservo", exc, solo_tipo=True)
+    await asyncio.to_thread(cola.preparar)
+    cfg = await asyncio.to_thread(_ajustar_rendimiento)
+    cola.deteniendo.clear()
+    _tareas_locales.append(asyncio.create_task(loop_metricas()))
+    if cfg.get("procesos_separados") == "true":
+        procesos.iniciar()
     else:
-        if esquema_reservo_listo:
-            asyncio.create_task(reservo_pacientes.loop_trabajos())
-            asyncio.create_task(recuperacion_pacientes.loop_trabajos())
-            asyncio.create_task(recuperacion_pacientes.loop_revision_contactos())
-            asyncio.create_task(recuperacion_pacientes.loop_consultas_tratamientos())
-            asyncio.create_task(citas_usuario.loop_trabajos())
-        else:
-            print("[RESERVO] Worker inactivo: falta instalar el esquema de Pacientes Reservo.",
-                  flush=True)
+        for rol in ("reservo", "envios", "interno"):
+            _tareas_locales.extend(await _tareas_rol(rol))
+
+
+def _ajustar_rendimiento():
+    global MAX_SOLICITUDES_SIMULTANEAS_POR_NUMERO
+    cfg = config_all(refresh=True)
+    almacenamiento.configurar_pool(cfg)
+    MAX_SOLICITUDES_SIMULTANEAS_POR_NUMERO = limites.valor(cfg, "envio_concurrencia")
+    cola.habilitada = True
+    return cfg
+
+
+async def _tareas_rol(rol):
+    if rol == "interno":
+        tareas = [_loop_retencion_datos(), sincronizar_estados.loop_diario(), prepago.loop_recordatorios(),
+                  _loop_ventanas_consulta(), _loop_supresion()]
+    elif rol == "envios":
+        tareas = [_loop_programados(), _loop_reagendar(), cola.loop(sys.modules[__name__])]
+    elif await asyncio.to_thread(reservo_pacientes.tablas_disponibles):
+        tareas = [reservo_pacientes.loop_trabajos(), recuperacion_pacientes.loop_trabajos(),
+                  recuperacion_pacientes.loop_revision_contactos(),
+                  recuperacion_pacientes.loop_consultas_tratamientos(), citas_usuario.loop_trabajos()]
+    else:
+        print("[RESERVO] Worker inactivo: falta instalar el esquema.", flush=True)
+        tareas = []
+    return [asyncio.create_task(tarea) for tarea in tareas]
+
+
+@app.on_event("shutdown")
+async def _cerrar_trabajadores():
+    cola.deteniendo.set()
+    await procesos.cerrar()
+    for tarea in _tareas_locales:
+        tarea.cancel()
+    await asyncio.gather(*_tareas_locales, return_exceptions=True)
+    _tareas_locales.clear()
+
 
 _HISTORIAL_LOTE_VISIBLE = (
     "(e.programado_id IS NULL OR e.estado <> 'cancelado' OR COALESCE(e.enviados, 0) > 0"
@@ -10534,6 +10652,7 @@ def _presentar_historial(filas: list[dict], sesion: dict, limite: int | None = N
     with JOBS_LOCK:
         trabajos = {j.get("envio_id"): (jid, dict(j))
                     for jid, j in JOBS.items() if j.get("envio_id") in ids_lote}
+    trabajos.update({j["envio_id"]: (jid, j) for jid, j in cola.consultar().items() if j["envio_id"] in ids_lote})
     pendientes = {p.get("envio_id") for p in PENDIENTES.values()
                   if p.get("estado") == "pendiente" and p.get("envio_id") in ids_lote}
     centros = catalogo_centros(incluir_inactivas=True) if filas else {}

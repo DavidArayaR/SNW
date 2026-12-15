@@ -159,6 +159,12 @@
       <td class="extras-fila-acciones">${accion}</td></tr>`;
   }
 
+  function sondearCitas() {
+    if ($("panelCitas").hidden) return;
+    if (document.hidden) sondeo = setTimeout(sondearCitas, 5000);
+    else cargarCitas();
+  }
+
   async function cargarCitas() {
     clearTimeout(sondeo);
     const version = ++versionCitas;
@@ -175,15 +181,16 @@
       }
       const { items } = await pedir(apiCitas, "GET", undefined, "");
       if (version !== versionCitas) return;
+      const cambios = JSON.stringify(recientes) !== JSON.stringify(items);
       recientes = items;
       ofrecerUsuarioAnterior();
-      $("listaCitas").innerHTML = items.map(filaCitas).join("") ||
+      if (cambios || !items.length) $("listaCitas").innerHTML = items.map(filaCitas).join("") ||
         '<tr class="extras-vacio"><td colspan="7">Aún no has realizado búsquedas.</td></tr>';
       const activa = items.some(j => j.activa);
       $("buscarUsuariosReservo").disabled = boton.disabled = activa || iniciando;
       if (!activa) cargarDirectorio();
       mensaje("estadoCitas", activa ? "El proceso continúa en segundo plano. Puedes salir de esta página." : "");
-      if (activa && !$("panelCitas").hidden) sondeo = setTimeout(cargarCitas, 5000);
+      if (activa && !$("panelCitas").hidden) sondeo = setTimeout(sondearCitas, 5000);
     } catch (error) {
       if (version === versionCitas) mensaje("estadoCitas", error.message, true);
     }

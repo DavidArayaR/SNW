@@ -2622,6 +2622,7 @@ function pintarMotorEnvio() {
   el.hidden = false;
 }
 let timerPollingConf = null;
+let progresoMsConf = 5000;
 let envioEnCursoConf = false;
 let jobIdActualConf = null;
 let totalActualConf = 0;
@@ -2667,6 +2668,7 @@ function setBloqueoEnvioConf(bloquear) {
 fetch("api/configuracion", { headers: authHeaders(), cache: "no-store" })
   .then((r) => (r.ok ? r.json() : null))
   .then((cfg) => {
+    if (cfg?.progreso_segundos) progresoMsConf = cfg.progreso_segundos * 1000;
     if (cfg && cfg.app_id_meta_por_clinica) {
       appIdsMetaPorClinica = cfg.app_id_meta_por_clinica;
       actualizarAppIdMetaClinica();
@@ -3350,9 +3352,13 @@ $("#btnConfirmarIniciarConf").addEventListener("click", async () => {
       espera.hidden = false;
       const beforeUnload = (e) => { e.preventDefault(); e.returnValue = ""; return ""; };
       window.addEventListener("beforeunload", beforeUnload);
+      let consultando = false;
       const poll = setInterval(async () => {
+        if (consultando || document.hidden) return;
+        consultando = true;
         try {
-          const r2 = await fetch(`api/notificaciones/solicitud/${data.solicitud_id}`, { headers: authHeaders(), cache: "no-store" });
+          const r2 = await fetch(`api/notificaciones/solicitud/${data.solicitud_id}`, { headers: authHeaders(), cache: "no-store", signal: AbortSignal.timeout(15000) });
+          if (window._pollEsperaMsg !== poll) return;
           if (!r2.ok) return;
           const s = await r2.json();
           if (s.estado === "confirmado" && s.job_id) {
@@ -3377,8 +3383,8 @@ $("#btnConfirmarIniciarConf").addEventListener("click", async () => {
             $("#modalRechazadoConf").hidden = false;
             setBloqueoEnvioConf(false);
           }
-        } catch {}
-      }, 2000);
+        } catch {} finally { consultando = false; }
+      }, progresoMsConf);
       window._pollEsperaMsg = poll;
       window._beforeUnloadEsperaMsg = beforeUnload;
       return;
@@ -3439,16 +3445,28 @@ async function cambiarPausaJobConf(jobId, pausar) {
 function seguirProgresoConf(jobId, total) {
   actualizarBotonPausaConf();
   clearInterval(timerPollingConf);
-  timerPollingConf = setInterval(async () => {
+  let ocupado = false;
+  let reintentarDesde = 0;
+  let errores = 0;
+  const timer = timerPollingConf = setInterval(async () => {
+    if (ocupado || document.hidden || Date.now() < reintentarDesde) return;
+    ocupado = true;
     try {
       const res = await fetch(`api/notificaciones/jobs/${jobId}`, {
         headers: authHeaders(),
-        cache: "no-store",
+        cache: "no-store", signal: AbortSignal.timeout(15000),
       });
+      if (timer !== timerPollingConf || jobIdActualConf !== jobId) return;
+      if (res.status === 404 || res.status === 403) {
+        clearInterval(timer);
+        finalizarConf("No se pudo consultar el envío. Revisa el historial antes de repetirlo.", true);
+        return;
+      }
       if (res.status === 401) { window.snwSesionExpirada(); return; }
       if (!res.ok) throw new Error();
       const job = await res.json();
-      if (jobIdActualConf !== jobId) return;
+      if (timer !== timerPollingConf || jobIdActualConf !== jobId) return;
+      errores = 0;
       if (!pausaPendienteConf && $("#modalCancelarConf").hidden) {
         jobPausadoConf = !!job.pausado || job.estado === "pausado";
         actualizarBotonPausaConf();
@@ -3484,12 +3502,13 @@ function seguirProgresoConf(jobId, total) {
         cargar();
       }
     } catch {
-      console.error("[app.js seguirProgresoConf()]");
-      clearInterval(timerPollingConf);
-      finalizarConf("Se perdió la conexión con el servidor.", true);
-      setBloqueoEnvioConf(false);
+      if (timer !== timerPollingConf || jobIdActualConf !== jobId) return;
+      reintentarDesde = Date.now() + Math.min(30000, progresoMsConf * 2 ** ++errores);
+      $("#progresoTextoConf").textContent = "Reconectando para consultar el avance del envío…";
+    } finally {
+      ocupado = false;
     }
-  }, 700);
+  }, progresoMsConf);
 }
 
 function finalizarConf(mensaje, esError) {

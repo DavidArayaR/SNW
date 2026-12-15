@@ -415,7 +415,10 @@
 
   function iniciarSondeo() {
     if (pollTimer) return;
+    let actualizando = false;
     pollTimer = setInterval(async () => {
+      if (document.hidden || actualizando) return;
+      actualizando = true;
       try {
         const activo = await cargarSincronizaciones();
         if (activo === false) {
@@ -425,6 +428,8 @@
         }
       } catch (error) {
         console.error("[pacientes-reservo.js sondeo]", error);
+      } finally {
+        actualizando = false;
       }
     }, 5000);
   }

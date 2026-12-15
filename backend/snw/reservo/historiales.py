@@ -7,14 +7,8 @@ import time
 import httpx
 
 from snw.rendimiento import medir
+from snw.infraestructura.rendimiento import valor
 from snw.reservo import reservo_pacientes as rp
-
-
-def entero(cfg, clave, defecto, minimo, maximo):
-    try:
-        return min(maximo, max(minimo, int(cfg.get(clave, defecto))))
-    except (TypeError, ValueError):
-        return defecto
 
 
 def espera_http(valor, intento):
@@ -31,10 +25,13 @@ class ClienteHistoriales:
     def __init__(self, token, cfg, *, transport=None):
         if not token:
             raise rp.ReservoError("Falta el token API de Reservo para esta clínica.")
-        self.concurrencia = entero(cfg, "reservo_citas_concurrencia", 5, 1, 12)
-        self.ritmo = entero(cfg, "reservo_citas_por_segundo", 2, 1, 20)
-        self.dias = entero(cfg, "reservo_citas_cache_dias", 7, 0, 90)
+        self.concurrencia = valor(cfg, "reservo_citas_concurrencia")
+        self.ritmo = valor(cfg, "reservo_citas_por_segundo")
+        self.dias = valor(cfg, "reservo_citas_cache_dias")
         self.huella = rp._huella_token(token)
+        self.lote = valor(cfg, "reservo_citas_lote")
+        self.guardado = valor(cfg, "reservo_citas_guardado_s")
+        self.max_reintentos = valor(cfg, "reservo_citas_reintentos")
         self.cupos = asyncio.Semaphore(self.concurrencia)
         self.turno = asyncio.Lock()
         self.intervalo = 1 / self.ritmo
@@ -61,7 +58,7 @@ class ClienteHistoriales:
     async def consultar_pagina(self, ruta, parametros):
         if not re.fullmatch(r"citas/(?:[a-zA-Z0-9_-]+/historial/)?", ruta):
             raise rp.ReservoError("Ruta de citas no válida.")
-        for intento in range(rp.MAX_REINTENTOS + 1):
+        for intento in range(self.max_reintentos + 1):
             try:
                 async with self.cupos:
                     await self._turno()
@@ -69,7 +66,7 @@ class ClienteHistoriales:
                         resp = await self.http.get(ruta, params=parametros)
                         datos["http"] = resp.status_code
             except httpx.RequestError as exc:
-                if intento == rp.MAX_REINTENTOS:
+                if intento == self.max_reintentos:
                     raise rp.ReservoError("No se pudo conectar con Reservo.") from exc
                 self.reintentos += 1
                 await asyncio.sleep(2 ** intento)
@@ -80,7 +77,7 @@ class ClienteHistoriales:
                     self.intervalo = min(self.intervalo * 2, 5)
                 if resp.status_code == 429 or espera > 30:
                     self.pausa = max(self.pausa, time.monotonic() + espera)
-                if intento < rp.MAX_REINTENTOS and espera <= 30:
+                if intento < self.max_reintentos and espera <= 30:
                     self.reintentos += 1
                     await asyncio.sleep(espera)
                     continue

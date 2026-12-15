@@ -470,7 +470,8 @@ class WhatsAppApiClient:
                     while True:
                         self._comprobar_envio()
                         turno = await asyncio.to_thread(
-                            reservar_despacho, self.phone_number_id, destinatario)
+                            reservar_despacho, self.phone_number_id, destinatario,
+                            servicio=self.cliente_compartido is None and (json or {}).get("type") != "template")
                         if turno <= 0:
                             break
                         await self._esperar(min(turno, 1.0))

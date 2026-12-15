@@ -21,7 +21,7 @@ function toast(msg, tipo = "ok") {
 toastEl.addEventListener("click", () => toastEl.classList.remove("visible"));
 
 const cont = $("#secciones");
-const idsTabs = ["general", "whatsapp", "clinicas", "correo", "integraciones", "respuestas", "logs"];
+const idsTabs = ["general", "whatsapp", "clinicas", "correo", "integraciones", "respuestas", "rendimiento", "logs"];
 let tabConfig = "general";
 let logSeleccionado = "";
 let peticionLog = 0;
@@ -39,6 +39,7 @@ let campos = {};           // clave -> { def, input }
 let derivados = [];        // campos calculados (ej. URL del webhook)
 
 function tabDeSeccion(id) {
+  if (id === "rendimiento") return id;
   if (id.startsWith("centro_")) return "clinicas";
   if (id.startsWith("respuesta_")) return "respuestas";
   if (id.startsWith("reservo_")) return "integraciones";

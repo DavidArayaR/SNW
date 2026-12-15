@@ -17,7 +17,7 @@ import pymysql
 
 import httpx
 
-from db import BASE_DIR, conectar, config_get, log_error
+from db import BASE_DIR, conectar_rapido, conectar, config_get, log_error
 from snw.pacientes.telefono import normalizar_telefono
 
 RUTA_CLAVE = BASE_DIR / ".env.supresion"
@@ -264,19 +264,14 @@ def esta_bloqueado_para_envio(telefono: str, *, permitir_aviso_baja: bool = Fals
         return False
     try:
         huella = huella_telefono(telefono)
-        with conectar() as conn, conn.cursor() as cur:
-            cur.execute("SELECT 1 FROM supresion_telefonos"
-                        " WHERE huella=%s AND estado <> 'exento'", (huella,))
-            if cur.fetchone():
-                return True
-            if not permitir_aviso_baja:
-                cur.execute("SELECT 1 FROM pacientes_baja_huellas"
-                            " WHERE huella=%s AND activo=1", (huella,))
-                if cur.fetchone():
-                    return True
-            cur.execute("SELECT 1 FROM whatsapp_avisos_unicos"
-                        " WHERE telefono=%s AND tipo='eliminacion_simulada' LIMIT 1",
-                        (normalizar_telefono(telefono),))
+        with conectar_rapido() as conn, conn.cursor() as cur:
+            cur.execute(
+                "SELECT 1 WHERE EXISTS (SELECT 1 FROM supresion_telefonos"
+                " WHERE huella=%s AND estado <> 'exento')"
+                " OR (%s AND EXISTS (SELECT 1 FROM pacientes_baja_huellas WHERE huella=%s AND activo=1))"
+                " OR EXISTS (SELECT 1 FROM whatsapp_avisos_unicos"
+                " WHERE telefono=%s AND tipo='eliminacion_simulada')",
+                (huella, not permitir_aviso_baja, huella, normalizar_telefono(telefono)))
             if cur.fetchone():
                 return True
             return (not permitir_aviso_baja
@@ -390,7 +385,7 @@ def esta_suprimido(telefono: str) -> bool:
     if not normalizar_telefono(telefono):
         return False
     huella = huella_telefono(telefono)
-    with conectar() as conn, conn.cursor() as cur:
+    with conectar_rapido() as conn, conn.cursor() as cur:
         cur.execute("SELECT 1 FROM supresion_telefonos"
                     " WHERE huella = %s AND estado <> 'exento'", (huella,))
         return cur.fetchone() is not None

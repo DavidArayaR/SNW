@@ -142,8 +142,8 @@ function mostrarVacioProgreso(lista) {
 
 // Sondeo por segundo solo durante un envío activo. Los pendientes y pausados
 // mantienen la cadencia anterior; la lista vacía usa un latido lento.
-const INTERVALO_PROGRESO_VIVO = 1000;
-const INTERVALO_PROGRESO_PENDIENTE = 3000;
+let intervaloProgreso = 5000;
+
 const INTERVALO_PROGRESO_LATIDO = 60000;
 let timerProgreso = null;
 let modoSondeoProgreso = "vacio";
@@ -151,8 +151,8 @@ let cargandoEnProgreso = false;
 
 function programarProgreso() {
   if (timerProgreso) clearInterval(timerProgreso);
-  const ms = modoSondeoProgreso === "enviando" ? INTERVALO_PROGRESO_VIVO
-    : modoSondeoProgreso === "pendiente" ? INTERVALO_PROGRESO_PENDIENTE
+  const ms = modoSondeoProgreso === "enviando" ? intervaloProgreso
+    : modoSondeoProgreso === "pendiente" ? Math.max(10000, intervaloProgreso)
       : INTERVALO_PROGRESO_LATIDO;
   timerProgreso = setInterval(() => {
     if (!document.hidden) cargarEnProgreso();
@@ -171,6 +171,11 @@ async function cargarEnProgreso(mostrarFeedback = false) {
     });
     if (r.status === 401) { window.snwSesionExpirada(); return; }
     if (!r.ok) throw new Error();
+    const intervalo = Number(r.headers.get("X-SNW-Progreso")) * 1000;
+    if (intervalo >= 2000 && intervalo <= 30000 && intervalo !== intervaloProgreso) {
+      intervaloProgreso = intervalo;
+      programarProgreso();
+    }
     items = await r.json();
   } catch (error) {
     console.error("[historial.js cargarEnProgreso()]", error);

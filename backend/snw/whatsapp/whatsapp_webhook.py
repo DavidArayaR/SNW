@@ -16,6 +16,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from starlette.requests import ClientDisconnect
 from starlette.concurrency import run_in_threadpool
 
+from snw.infraestructura import procesos
 from db import config_all, config_get, log_error
 from snw.whatsapp.whatsapp_channels import catalogo_centros, listar_canales
 from snw.whatsapp.whatsapp_service import WebhookHandler
@@ -170,10 +171,13 @@ async def _recibir_evento(request: Request, *, secreto: str | None = None,
         # PyMySQL y las comprobaciones del evento son síncronas. Esperar su
         # resultado fuera del event loop mantiene disponible el resto del sitio.
         # No confirmar a Meta antes de terminar ni cambiar la deduplicación.
-        acciones = await run_in_threadpool(handler.procesar, payload)
+        if procesos.webhooks:
+            acciones = await procesos.webhook(payload)
+        else:
+            acciones = await run_in_threadpool(handler.procesar, payload)
     except Exception as e:
-        # No romper el sistema; Meta reintentaría y volvería a fallar.
-        log_error("webhook: fallo procesando evento", e)
-        return JSONResponse({"status": "ok", "acciones": []}, status_code=200)
+        # El evento no quedó confirmado. La deduplicación protege el reintento.
+        log_error("webhook: fallo procesando evento", e, solo_tipo=True)
+        return JSONResponse({"status": "error", "acciones": []}, status_code=503)
 
     return JSONResponse({"status": "ok", "acciones": acciones}, status_code=200)

@@ -20,6 +20,8 @@ from snw.infraestructura.legacy_config_secrets import leer_credencial_antigua
 from snw.pacientes.telefono import normalizar_telefono
 from snw.whatsapp.whatsapp_channels import CENTROS, claves_centro
 from snw.rendimiento import CursorMedido
+from snw.infraestructura import rendimiento as limites
+import queue
 from snw.reservo.reservo_catalogo import (
     RESERVO_CLINICAS, clave_estado_atendido, clave_estado_verificado, clave_umbral_recuperacion,
     clave_cobertura_recuperacion,
@@ -442,9 +444,7 @@ def _migrar_permisos_acciones_legacy(permisos: str, rol: str) -> str:
 CONFIG_DEFAULTS = {
     # App / envío
     "reservo_tratamientos_cache_minutos": "30",
-    "reservo_citas_concurrencia": "5",
-    "reservo_citas_por_segundo": "2",
-    "reservo_citas_cache_dias": "7",
+    **limites.DEFAULTS,
     "entorno": "desarrollo",
     "metodo_envio": "simulado",
     "numeros_prueba_dev": "",
@@ -908,7 +908,8 @@ def asegurar_tabla_config() -> None:
             cur.execute("SELECT COLUMN_NAME FROM information_schema.COLUMNS"
                         " WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'wa_despacho_canales'")
             _columnas_despacho = {r["COLUMN_NAME"] for r in cur.fetchall()}
-            for _nombre, _tipo in (("mps_actual", "INT NULL"),
+            for _nombre, _tipo in (("prioridad_hasta", "DATETIME(6) NULL"),
+                                   ("mps_actual", "INT NULL"),
                                    ("aceptados_desde_ajuste", "INT NOT NULL DEFAULT 0"),
                                    ("ajustado_en", "DATETIME(6) NULL")):
                 if _nombre not in _columnas_despacho:
@@ -1669,6 +1670,10 @@ def asegurar_tabla_config() -> None:
                 )
                 if not (cur.fetchone() or {}).get("n"):
                     cur.execute(f"ALTER TABLE {_ht} ADD INDEX {_hidx} (area_id)")
+            cur.execute("SHOW INDEX FROM log_envios WHERE Key_name='idx_snw_contacto_enviado'")
+            if not cur.fetchone():
+                cur.execute("ALTER TABLE log_envios ADD INDEX idx_snw_contacto_enviado"
+                            " (numero_telefono, estado_envio, centro_codigo, envio_id)")
             # Búsqueda acotada de respuestas al contar clics en botones por
             # teléfono y fecha, también para registros previos sin ID de Meta.
             cur.execute(
@@ -2282,6 +2287,46 @@ def conectar(entorno: str | None = None):
         charset="utf8mb4",
         cursorclass=CursorMedido,
     )
+
+
+# Solo para consultas cortas sin GET_LOCK, tablas temporales ni variables de sesión.
+# Los procesos con bloqueos nominales conservan su conexión independiente.
+_pool = None
+
+
+def configurar_pool(cfg):
+    global _pool
+    n = limites.valor(cfg, "mysql_pool")
+    if n and _pool is None:
+        _pool = queue.LifoQueue(n)
+        for _ in range(n):
+            _pool.put_nowait(None)
+
+
+@contextmanager
+def conectar_rapido(entorno=None):
+    if _pool is None:
+        with conectar(entorno) as conn:
+            yield conn
+        return
+    try:
+        conn = _pool.get(timeout=10)
+    except queue.Empty:
+        raise pymysql.err.OperationalError(1205, "Pool de consultas rápidas ocupado")
+    try:
+        if conn is None:
+            conn = conectar(entorno)
+        else:
+            conn.ping(reconnect=True)
+        yield conn
+        conn.rollback()
+    except BaseException:
+        if conn is not None and conn.open:
+            conn.close()
+        conn = None
+        raise
+    finally:
+        _pool.put_nowait(conn)
 
 
 def nombre_base(entorno: str | None = None) -> str:

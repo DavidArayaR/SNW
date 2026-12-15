@@ -14,7 +14,7 @@ from datetime import datetime
 
 import pymysql
 
-from db import CONFIG_DEFAULTS, conectar
+from db import CONFIG_DEFAULTS, conectar_rapido as conectar
 from snw.whatsapp.whatsapp_channels import CENTROS, resolver_phone_id
 
 
@@ -101,7 +101,7 @@ def huella_pareja(phone_id: str, destinatario: str) -> str:
     return hashlib.sha256(f"{phone_id}:{huella_paciente}".encode()).hexdigest()
 
 
-def reservar(phone_id: str, destinatario: str, *, cfg: dict | None = None) -> float:
+def reservar(phone_id: str, destinatario: str, *, cfg: dict | None = None, servicio=False) -> float:
     """Devuelve 0 si se obtuvo el turno, o segundos hasta reintentar.
 
     Se inserta y bloquea primero la fila del emisor y luego la de la pareja,
@@ -113,7 +113,7 @@ def reservar(phone_id: str, destinatario: str, *, cfg: dict | None = None) -> fl
     huella = huella_pareja(phone_id, destinatario)
     for intento in range(3):
         try:
-            return _reservar_una_vez(phone_id, huella, reglas)
+            return _reservar_una_vez(phone_id, huella, reglas, servicio)
         except pymysql.err.OperationalError as exc:
             if exc.args[0] != 1213 or intento == 2:
                 raise
@@ -121,10 +121,10 @@ def reservar(phone_id: str, destinatario: str, *, cfg: dict | None = None) -> fl
             time.sleep(random.uniform(0.02, 0.08) * (intento + 1))
 
 
-def _reservar_una_vez(phone_id: str, huella: str, reglas: dict) -> float:
+def _reservar_una_vez(phone_id: str, huella: str, reglas: dict, servicio=False) -> float:
     with conectar() as conn, conn.cursor() as cur:
         cur.execute("INSERT IGNORE INTO wa_despacho_canales (phone_id) VALUES (%s)", (phone_id,))
-        cur.execute("SELECT proximo_turno, bloqueado_hasta, mps_actual FROM wa_despacho_canales"
+        cur.execute("SELECT proximo_turno, bloqueado_hasta, mps_actual, prioridad_hasta FROM wa_despacho_canales"
                     " WHERE phone_id = %s FOR UPDATE", (phone_id,))
         canal = cur.fetchone()
         # Obtener la hora después del bloqueo: bajo contención la lectura
@@ -133,6 +133,8 @@ def _reservar_una_vez(phone_id: str, huella: str, reglas: dict) -> float:
         ahora = cur.fetchone()["ahora"]
         espera_canal = max(_segundos(canal["proximo_turno"], ahora),
                            _segundos(canal["bloqueado_hasta"], ahora))
+        if not servicio:
+            espera_canal = max(espera_canal, _segundos(canal.get("prioridad_hasta"), ahora))
         if espera_canal > 0:
             # Consultar una pareja existente conserva su espera completa,
             # sin insertar filas ni tomar otro bloqueo mientras falta turno.
@@ -140,6 +142,12 @@ def _reservar_una_vez(phone_id: str, huella: str, reglas: dict) -> float:
                         " WHERE phone_id = %s AND destinatario_hash = %s",
                         (phone_id, huella))
             pareja = cur.fetchone() or {}
+            # Ceder el próximo turno al servicio sin adelantar cuota ni pareja.
+            # La reserva caduca sola si el solicitante se desconecta.
+            if servicio and espera_canal <= 1 and _segundos(pareja.get("proximo_turno"), ahora) <= espera_canal:
+                cur.execute("UPDATE wa_despacho_canales SET prioridad_hasta="
+                            "DATE_ADD(%s, INTERVAL %s MICROSECOND) WHERE phone_id=%s",
+                            (ahora, math.ceil(espera_canal * 1e6) + 100000, phone_id))
             conn.commit()
             return max(espera_canal, _segundos(pareja.get("proximo_turno"), ahora))
         cur.execute("INSERT IGNORE INTO wa_despacho_pares"
@@ -157,7 +165,7 @@ def _reservar_una_vez(phone_id: str, huella: str, reglas: dict) -> float:
             micros = math.ceil(1_000_000 / mps_actual)
             cur.execute("UPDATE wa_despacho_canales"
                         " SET proximo_turno = DATE_ADD(%s, INTERVAL %s MICROSECOND),"
-                        " mps_actual = %s, ajustado_en = COALESCE(ajustado_en, %s)"
+                        " prioridad_hasta=NULL, mps_actual = %s, ajustado_en = COALESCE(ajustado_en, %s)"
                         " WHERE phone_id = %s", (ahora, micros, mps_actual, ahora, phone_id))
             cur.execute("UPDATE wa_despacho_pares"
                         " SET proximo_turno = DATE_ADD(%s, INTERVAL %s SECOND)"
