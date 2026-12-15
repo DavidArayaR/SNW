@@ -21,6 +21,100 @@ _inicio = time.monotonic()
 _cpu = time.process_time()
 
 
+def _tiempos_procesos():
+    # Solo nombre del ejecutable y tiempo de CPU, nunca argumentos ni entorno.
+    tiempos = {}
+    try:
+        for proceso in psutil.process_iter(["pid", "create_time", "name", "cpu_times"]):
+            datos = proceso.info
+            cpu = datos["cpu_times"]
+            if cpu and datos["pid"]:
+                clave = (datos["pid"], datos["create_time"], datos["name"] or "?")
+                tiempos[clave] = cpu.user + cpu.system
+    except (psutil.Error, OSError, RuntimeError):
+        return {}
+    return tiempos
+
+
+def _registrar_saturacion(uso, anteriores, intervalo):
+    try:
+        from db import log_error
+        actuales = _tiempos_procesos()
+        consumos = sorted(((t - anteriores[k], k[0], k[2]) for k, t in actuales.items()
+                           if k in anteriores and t > anteriores[k]), reverse=True)
+        detalle = ", ".join(f"{nombre!r} (PID {pid}) {delta / intervalo:.1%}"
+                            for delta, pid, nombre in consumos[:3])
+        log_error(f"CPU alta durante envío masivo ({uso:.0%}). Máximo 1 destinatario/s por proceso. "
+                  f"Procesos locales por porcentaje de CPU total: {detalle or 'sin muestra disponible'}",
+                  tipo_archivo="CPU_alta")
+    except Exception:
+        # Una incidencia del monitor o del disco no debe abortar la campaña.
+        print("[SNW] CPU alta durante envío masivo. No se pudo guardar el diagnóstico.", flush=True)
+
+
+class FrenoMasivo:
+    """Comparte las muestras del equipo entre hilos sin dormir bajo el cerrojo."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.muestra = None
+        self.instante = None
+        self.altas = 0
+        self.limitado = False
+        self.proximo = 0.0
+        self.procesos = {}
+        self.siguiente_log = 0.0
+
+    def espera(self):
+        if psutil is None:
+            return 0.0
+        with self.lock:
+            ahora = time.monotonic()
+            if self.instante is None or ahora - self.instante >= 2:
+                anterior = self.muestra
+                if self.instante is None or ahora - self.instante > 10:
+                    anterior = None
+                    self.altas = 0
+                    self.limitado = False
+                self.instante = ahora
+                try:
+                    cpu = psutil.cpu_times()
+                except (OSError, psutil.Error, NotImplementedError):
+                    self.muestra = None
+                    self.limitado = False
+                    self.altas = 0
+                    return 0.0
+                # Linux ya incluye guest y guest_nice en user y nice.
+                total = sum(cpu) - getattr(cpu, "guest", 0) - getattr(cpu, "guest_nice", 0)
+                inactivo = cpu.idle + getattr(cpu, "iowait", 0)
+                self.muestra = (total, inactivo)
+                if anterior and total > anterior[0]:
+                    uso = 1 - (inactivo - anterior[1]) / (total - anterior[0])
+                    self.altas = self.altas + 1 if uso >= 0.90 else 0
+                    previo = self.limitado
+                    if self.altas >= 2:
+                        self.limitado = True
+                    elif uso < 0.75:
+                        self.limitado = False
+                    if not previo and self.altas == 1 and ahora >= self.siguiente_log:
+                        self.procesos = _tiempos_procesos()
+                    if self.limitado and not previo and ahora >= self.siguiente_log:
+                        self.siguiente_log = ahora + 300
+                        _registrar_saturacion(uso, self.procesos, total - anterior[0])
+                    if previo != self.limitado:
+                        modo = "máximo 1 destinatario/s por proceso" if self.limitado else "ritmo normal"
+                        print(f"[SNW] CPU del servidor {uso:.0%}. Envíos masivos a {modo}", flush=True)
+            if not self.limitado:
+                return 0.0
+            if ahora < self.proximo:
+                return self.proximo - ahora
+            self.proximo = ahora + 1
+            return 0.0
+
+
+freno_masivo = FrenoMasivo()
+
+
 @contextmanager
 def medir(tipo):
     inicio = time.perf_counter()

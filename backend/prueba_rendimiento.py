@@ -9,6 +9,8 @@ import tempfile
 import time
 from types import SimpleNamespace
 
+from unittest.mock import patch
+
 import pymysql
 import db
 from snw.seguridad import supresion
@@ -58,6 +60,29 @@ def temporal(binario):
                         servidor.wait()
 
 
+def probar_freno():
+    from collections import namedtuple
+    from snw import rendimiento
+    Cpu = namedtuple("Cpu", "user idle")
+    freno = rendimiento.FrenoMasivo()
+    with patch.object(rendimiento, "psutil") as monitor, patch.object(
+            rendimiento.time, "monotonic") as reloj, patch.object(
+            rendimiento, "_registrar_saturacion") as registro:
+        monitor.cpu_times.side_effect = [Cpu(0, 0), Cpu(95, 5), Cpu(190, 10),
+                                         Cpu(270, 30), Cpu(310, 90)]
+        for instante in (0, 2, 4):
+            reloj.return_value = instante
+            assert freno.espera() == 0
+        assert freno.espera() == 1
+        reloj.return_value = 4.5
+        assert freno.espera() == .5
+        reloj.return_value = 6
+        assert freno.espera() == 0 and freno.espera() == 1
+        reloj.return_value = 8
+        assert freno.espera() == 0 and freno.espera() == 0
+        registro.assert_called_once()
+
+
 def probar(conectar):
     db.conectar = conectar
     cfg = dict(db.CONFIG_DEFAULTS, metodo_envio="api_oficial")
@@ -73,6 +98,7 @@ def probar(conectar):
     main._emisor_vigente = lambda em: True
     main.politica_despacho = lambda tel: {"mps": 4}
     main._restriccion_envio_desarrollo = lambda *a: None
+    habilitado = main._paciente_habilitado_antes_de_enviar
     main._paciente_habilitado_antes_de_enviar = lambda *a, **kw: True
     main.esta_suprimido = lambda tel: False
     llamadas = []
@@ -177,9 +203,58 @@ def probar(conectar):
         assert _reservar_una_vez("demo", "c", reglas) > 0
         assert _reservar_una_vez("demo", "b", reglas, True) == 0
         assert _reservar_una_vez("demo", "b", reglas, True) > 4
+        from snw.whatsapp.whatsapp_service import WhatsAppService
+        cur.execute("ALTER TABLE log_envios ADD id BIGINT AUTO_INCREMENT PRIMARY KEY, ADD entregado_en DATETIME")
+        cur.execute("ALTER TABLE envios ADD tabla_pacientes TEXT, ADD base_datos TEXT")
+        cur.execute("ALTER TABLE pacientes_dev ADD whatsapp_opt_out INT DEFAULT 0")
+        cur.execute("CREATE TABLE whatsapp_eventos (clave CHAR(64) PRIMARY KEY, payload TEXT)")
+        servicio = WhatsAppService()
+        evento = {"entry": [{"id": "demo"}]}
+        assert not servicio._evento_duplicado(evento)
+        servicio._guardar_evento(evento)
+        assert servicio._evento_duplicado(evento)
+        mid = "demo" + filas[0]["telefono"]
+        cur.execute("UPDATE log_envios SET tabla_pacientes='pacientes_dev' WHERE whatsapp_message_id=%s", (mid,))
+        for estado, wa, esperado in (
+            ("sent", "sent", "enviado"), ("failed", "failed", "error"),
+            ("sent", "failed", "error"), ("delivered", "delivered", "enviado"),
+            ("read", "read", "enviado"), ("failed", "read", "enviado"),
+            ("delivered", "read", "enviado"),
+        ):
+            servicio._actualizar_estado(mid, estado, "simulado")
+            cur.execute("SELECT estado_whatsapp,estado_envio FROM log_envios WHERE whatsapp_message_id=%s", (mid,))
+            fila = cur.fetchone()
+            assert fila and (fila["estado_whatsapp"], fila["estado_envio"]) == (wa, esperado), (estado, fila)
+            cur.execute("SELECT estado FROM pacientes_dev WHERE id=1")
+            assert cur.fetchone()["estado"] == esperado, estado
+        # Reproducir una instalación con colación distinta de unicode_ci.
+        cur.execute("ALTER TABLE log_envios MODIFY numero_telefono VARCHAR(32) COLLATE utf8mb4_general_ci,"
+                    " ADD INDEX idx_numero(numero_telefono)")
+        cur.execute("CREATE TABLE programado_destinatarios (prog_id INT, telefono VARCHAR(32)"
+                    " COLLATE utf8mb4_general_ci, INDEX idx_numero(telefono))")
+        cur.execute("INSERT INTO envios_programados(id,estado) VALUES (3,'pendiente')")
+        cur.executemany("INSERT INTO programado_destinatarios VALUES (3,%s)",
+                        [(d["telefono"],) for d in filas[200:1200]])
+        emisor = dict(codigo="DEMO", phoneNumberId="demo")
+        def permite(n):
+            return habilitado(n, filas[n-1]["telefono"], "produccion", "pacientes_dev", emisor)
+        assert permite(150) and not permite(201) and not permite(1)
+        for tabla, condicion in [
+            ("log_envios", main._condicion_sin_envio_anterior("%(telefono_destino)s")),
+            ("programado_destinatarios", main.reservas_programadas.existe_reserva_sql(
+                "%(telefono_destino)s", parametro=True)),
+        ]:
+            cur.execute("EXPLAIN SELECT " + condicion, dict(main._parametros_envio_anterior(emisor),
+                                                            telefono_destino=filas[0]["telefono"]))
+            plan = cur.fetchall()
+            assert any(p["key"] == "idx_numero" and p["type"] in ("ref", "range", "const")
+                       for p in plan), (tabla, plan)
+        print("OK búsqueda por índice en historial y reservas")
+        print("OK deduplicación y estados de entrega fuera de orden")
         print("OK pausa, cancelación, programado, rechazo, reinicio y resultado incierto")
 
 
 if __name__ == "__main__":
+    probar_freno()
     with temporal(Path(sys.argv[1])) as conexion:
         probar(conexion)

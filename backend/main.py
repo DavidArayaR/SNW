@@ -99,7 +99,7 @@ from snw.pacientes import servicio_areas, sincronizar_estados
 from snw.reagendamiento import paciente_reagendar
 from snw.reagendamiento import reagendar_batches
 from snw.reservo import reservo_pacientes, citas_usuario
-from snw.rendimiento import loop_metricas, procesamiento
+from snw.rendimiento import freno_masivo, loop_metricas, procesamiento
 from snw.mensajeria import cola
 from snw.mensajeria.resultados import Resultados
 from snw.infraestructura import rendimiento as limites, procesos
@@ -7728,7 +7728,7 @@ def _paciente_habilitado_antes_de_enviar(paciente_id: int, telefono: str,
     try:
         with almacenamiento.conectar_rapido(ambiente) as conn, conn.cursor() as cur:
             cond = "id = %(paciente_id)s AND NOT " + reservas_programadas.existe_reserva_sql(
-                "%(telefono_destino)s", "%(programado_id)s")
+                "%(telefono_destino)s", "%(programado_id)s", parametro=True)
             params = {"paciente_id": paciente_id, "telefono_destino": normalizar_telefono(telefono),
                       "programado_id": programado_id or 0}
             if ambiente != "desarrollo" and emisor:
@@ -7806,6 +7806,13 @@ def _procesar_job_api_concurrente(job_id: str, canal: MotorApiOficial, job=None)
             if not activo():
                 return
         try:
+            # Frenar antes de consultar MySQL, incluso si el destinatario se descarta.
+            while espera := freno_masivo.espera():
+                if durable and (cola.deteniendo.is_set() or job.get("pausado")):
+                    job["cedido"] = True
+                    return
+                if detener.wait(min(espera, 0.2)) or not activo():
+                    return
             # La cohorte se vuelve a comprobar después de obtener el cupo:
             # una baja recibida mientras esperaba no debe salir a Meta.
             if not activo():
@@ -8689,15 +8696,19 @@ def confirmar_envio(token: str, background_tasks: BackgroundTasks, sesion: dict 
 
 def _condicion_sin_envio_anterior(telefono_normalizado: str | None = None) -> str:
     """Excluye envíos previos de la misma clínica, salvo a números de prueba."""
-    if telefono_normalizado is None:
+    parametro = telefono_normalizado is not None
+    if not parametro:
         telefono_normalizado = reservas_programadas.telefono_sql("p.telefono")
     # Mantener la columna indexada intacta; la colación explícita evita conflictos
     # entre tablas creadas con distintas configuraciones de MySQL.
     comparable = f"CONVERT(({telefono_normalizado}) USING utf8mb4) COLLATE utf8mb4_unicode_ci"
+    # Un valor enlazado hereda la colación del índice. Forzar otra colación
+    # puede provocar un recorrido completo del historial por cada paciente.
+    destino = telefono_normalizado if parametro else comparable
     return (f"(FIND_IN_SET({comparable}, "
             "CONVERT(%(numeros_prueba)s USING utf8mb4) COLLATE utf8mb4_unicode_ci"
             ") > 0 OR NOT EXISTS (SELECT 1 FROM log_envios le WHERE le.numero_telefono = "
-            f"{comparable} "
+            f"{destino} "
             "AND le.envio_id IS NOT NULL AND le.estado_envio='enviado' "
             "AND le.whatsapp_message_id IS NOT NULL AND COALESCE(le.estado_whatsapp,'') <> 'failed' "
             "AND (le.centro_codigo=%(centro_envio_anterior)s OR "

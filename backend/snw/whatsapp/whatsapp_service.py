@@ -25,7 +25,7 @@ import httpx
 from snw.rendimiento import medir
 from pymysql.err import MySQLError, OperationalError
 
-from db import conectar, config_all, config_get, log_error, tabla_pacientes
+from db import conectar, conectar_rapido, config_all, config_get, log_error, tabla_pacientes
 from snw.whatsapp.whatsapp_channels import (CENTROS, EMISOR_WEBHOOK, catalogo_centros,
                                app_id_centro, credenciales_centro, listar_canales, resolver_phone_id)
 from snw.whatsapp.whatsapp_channel_verification import verificar_canal_meta
@@ -1783,7 +1783,7 @@ class WhatsAppService:
 
     def _evento_duplicado(self, body: dict) -> bool:
         try:
-            with conectar("desarrollo") as conn, conn.cursor() as cur:
+            with conectar_rapido() as conn, conn.cursor() as cur:
                 cur.execute("SELECT COUNT(*) AS n FROM whatsapp_eventos WHERE clave = %s",
                             (_hash_evento(body),))
                 return (cur.fetchone() or {}).get("n", 0) > 0
@@ -1795,16 +1795,16 @@ class WhatsAppService:
         clave = _hash_evento(body)
         # El hash basta para deduplicar; el payload puede incluir datos personales.
         texto = "[omitido]"
-        for ambiente in ("desarrollo", "produccion"):
-            try:
-                with conectar(ambiente) as conn, conn.cursor() as cur:
-                    cur.execute(
-                        "INSERT IGNORE INTO whatsapp_eventos (clave, payload) VALUES (%s, %s)",
-                        (clave, texto),
-                    )
-                    conn.commit()
-            except Exception as e:
-                log_error(f"_guardar_evento({ambiente})", e)
+        # Ambos ambientes comparten la misma tabla de eventos.
+        try:
+            with conectar_rapido() as conn, conn.cursor() as cur:
+                cur.execute(
+                    "INSERT IGNORE INTO whatsapp_eventos (clave, payload) VALUES (%s, %s)",
+                    (clave, texto),
+                )
+                conn.commit()
+        except Exception as e:
+            log_error("_guardar_evento", e)
 
     # ---------- Registro de respuestas y estados ----------
     @staticmethod
@@ -2337,49 +2337,43 @@ class WhatsAppService:
                 entrega = datetime.fromtimestamp(int(timestamp)) if timestamp else datetime.now()
             except (TypeError, ValueError, OverflowError, OSError):
                 entrega = datetime.now()
-        for ambiente in ("desarrollo", "produccion"):
-            try:
-                with conectar(ambiente) as conn, conn.cursor() as cur:
-                    cur.execute(
-                        "UPDATE log_envios SET estado_whatsapp = CASE"
-                        " WHEN estado_whatsapp IN ('delivered','read') AND %s IN ('sent','failed')"
-                        " THEN estado_whatsapp"
-                        " WHEN estado_whatsapp = 'failed' AND %s = 'sent'"
-                        " THEN estado_whatsapp"
-                        " WHEN estado_whatsapp = 'read' AND %s = 'delivered'"
-                        " THEN estado_whatsapp ELSE %s END,"
-                        " entregado_en = COALESCE(entregado_en, %s)"
-                        " WHERE whatsapp_message_id = %s" + filtro_emisor,
-                        (estado, estado, estado, estado, entrega, message_id, *args_emisor),
-                    )
-                    if estado == "sent":
-                        cur.execute(
-                            "UPDATE log_envios SET estado_envio = 'enviado'"
-                            " WHERE whatsapp_message_id = %s AND estado_whatsapp = 'sent'" + filtro_emisor,
-                            (message_id, *args_emisor),
-                        )
-                    if estado == "failed":
-                        cur.execute(
-                            "UPDATE log_envios SET estado_envio = 'error',"
-                            " descripcion_error = COALESCE(%s, descripcion_error)"
-                            " WHERE whatsapp_message_id = %s AND estado_whatsapp = 'failed'" + filtro_emisor,
-                            (detalle_error[:255] if detalle_error else None, message_id, *args_emisor)
-                        )
-                        self._actualizar_paciente_por_entrega(
-                            cur, message_id, "failed", emisor["phoneNumberId"] if emisor else None)
-                    elif estado in ("delivered", "read"):
-                        cur.execute(
-                            "UPDATE log_envios SET estado_envio = 'enviado', descripcion_error = NULL"
-                            " WHERE whatsapp_message_id = %s AND estado_whatsapp IN ('delivered','read')"
-                            + filtro_emisor,
-                            (message_id, *args_emisor),
-                        )
-                        self._actualizar_paciente_por_entrega(
-                            cur, message_id, estado, emisor["phoneNumberId"] if emisor else None)
-                    conn.commit()
-            except Exception as e:
-                log_error(f"_actualizar_estado({ambiente}, msg={message_id}, estado={estado})", e)
-                continue
+        # log_envios es compartido. Actualizar ambos estados en una sola sentencia
+        # evita escrituras intermedias y conserva la precedencia de eventos tardíos.
+        condicion = ""
+        if estado == "sent":
+            cambios = "estado_whatsapp = 'sent', estado_envio = 'enviado'"
+            condicion = " AND (estado_whatsapp IS NULL OR estado_whatsapp NOT IN ('delivered','read','failed'))"
+            valores = ()
+        elif estado == "failed":
+            cambios = ("estado_whatsapp = 'failed', estado_envio = 'error',"
+                       " descripcion_error = COALESCE(%s, descripcion_error)")
+            condicion = " AND (estado_whatsapp IS NULL OR estado_whatsapp NOT IN ('delivered','read'))"
+            valores = (detalle_error[:255] if detalle_error else None,)
+        elif estado in ("delivered", "read"):
+            cambios = ("estado_whatsapp = CASE WHEN estado_whatsapp = 'read' THEN 'read' ELSE %s END,"
+                       " estado_envio = 'enviado', descripcion_error = NULL,"
+                       " entregado_en = COALESCE(entregado_en, %s)")
+            valores = (estado, entrega)
+        else:
+            cambios = "estado_whatsapp = %s"
+            valores = (estado,)
+
+        def guardar():
+            with conectar_rapido() as conn, conn.cursor() as cur:
+                cur.execute(
+                    "UPDATE log_envios SET " + cambios +
+                    " WHERE whatsapp_message_id = %s" + filtro_emisor + condicion,
+                    (*valores, message_id, *args_emisor),
+                )
+                if estado in ("failed", "delivered", "read"):
+                    self._actualizar_paciente_por_entrega(
+                        cur, message_id, estado, emisor["phoneNumberId"] if emisor else None)
+                conn.commit()
+
+        try:
+            _reintentar_deadlock(guardar)
+        except Exception as exc:
+            log_error(f"_actualizar_estado(estado={estado})", exc, solo_tipo=True)
 
     @staticmethod
     def _actualizar_paciente_por_entrega(cur, message_id: str, estado: str,
@@ -2403,11 +2397,25 @@ class WhatsAppService:
             # tabla dinámica de área. No pasar esta tabla por el validador de
             # áreas (que solo admite pacientes_<slug>).
             es_lista_reservo = tabla == "reservo_lista_pacientes"
-            if not paciente_id or (not es_lista_reservo and (
-                    not servicio_areas.tabla_valida(tabla)
-                    or not servicio_areas.tabla_fisica_existe(tabla))):
+            if not paciente_id or registro.get("estado_whatsapp") != estado:
                 continue
-            if registro.get("estado_whatsapp") != estado:
+            if not es_lista_reservo and not servicio_areas.tabla_valida(tabla):
+                continue
+            esperado, nuevo = ("enviado", "error") if estado == "failed" else ("error", "enviado")
+            # Normalmente la entrega solo confirma un envío ya registrado. Evitar
+            # consultar todo el historial y bloquear la ficha en ese caso.
+            try:
+                cur.execute(f"SELECT telefono, estado, whatsapp_opt_out FROM {tabla} WHERE id = %s",
+                            (paciente_id,))
+            except MySQLError as exc:
+                if exc.args and exc.args[0] == 1146 and not es_lista_reservo:
+                    continue  # El área fue eliminada después del envío.
+                raise
+            paciente = cur.fetchone()
+            if not paciente or paciente.get("estado") != esperado or paciente.get("whatsapp_opt_out"):
+                continue
+            telefono = paciente.get("telefono") or ""
+            if _normalizar_telefono(telefono) != _normalizar_telefono(registro.get("numero_telefono") or ""):
                 continue
             cur.execute(
                 "SELECT MAX(l.id) AS ultimo FROM log_envios l"
@@ -2419,15 +2427,9 @@ class WhatsAppService:
             )
             if (cur.fetchone() or {}).get("ultimo") != registro["id"]:
                 continue
-            cur.execute(f"SELECT telefono, estado, whatsapp_opt_out FROM {tabla} WHERE id = %s FOR UPDATE",
-                        (paciente_id,))
-            paciente = cur.fetchone()
-            if not paciente or paciente.get("whatsapp_opt_out") \
-                    or _normalizar_telefono(paciente.get("telefono") or "") != _normalizar_telefono(registro.get("numero_telefono") or ""):
-                continue
-            esperado, nuevo = ("enviado", "error") if estado == "failed" else ("error", "enviado")
-            if paciente.get("estado") == esperado:
-                cur.execute(f"UPDATE {tabla} SET estado = %s WHERE id = %s", (nuevo, paciente_id))
+            cur.execute(f"UPDATE {tabla} SET estado = %s WHERE id = %s AND estado = %s"
+                        " AND telefono = %s AND COALESCE(whatsapp_opt_out, 0) = 0",
+                        (nuevo, paciente_id, esperado, telefono))
 
     @staticmethod
     def _es_baja(texto: str) -> bool:

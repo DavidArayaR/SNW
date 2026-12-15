@@ -13,11 +13,13 @@ def telefono_sql(columna: str) -> str:
     )
 
 
-def existe_reserva_sql(telefono: str, programado_actual: str = "0") -> str:
+def existe_reserva_sql(telefono: str, programado_actual: str = "0", *, parametro: bool = False) -> str:
     # Acepta también las representaciones históricas del número. Mantiene
     # pd.telefono sin funciones para poder usar su índice. Si ya había
     # reservas superpuestas, tiene prioridad la primera que se creó.
-    telefono = f"(CONVERT(({telefono}) USING utf8mb4) COLLATE utf8mb4_unicode_ci)"
+    # Solo forzar la colación al comparar dos columnas de tablas distintas.
+    if not parametro:
+        telefono = f"(CONVERT(({telefono}) USING utf8mb4) COLLATE utf8mb4_unicode_ci)"
     return (
         "EXISTS (SELECT 1 FROM programado_destinatarios pd"
         " JOIN envios_programados ep ON ep.id=pd.prog_id"
@@ -49,7 +51,7 @@ def estado_sql(estado: str) -> str:
 
 
 def telefono_reservado(cur, telefono: str) -> bool:
-    sql = existe_reserva_sql("%(telefono)s")
+    sql = existe_reserva_sql("%(telefono)s", parametro=True)
     cur.execute(f"SELECT {sql} AS reservado", {"telefono": telefono})
     return bool(cur.fetchone()["reservado"])
 
