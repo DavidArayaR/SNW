@@ -3,6 +3,7 @@ import asyncio
 from datetime import date, timedelta
 from hashlib import sha256
 import json
+import math
 import re
 import time
 import unicodedata
@@ -14,7 +15,7 @@ from pydantic import BaseModel, Field
 from pymysql.err import IntegrityError, OperationalError
 
 from db import auditoria_registrar, conectar, config_all, log_error
-from snw.reservo import reservo_bases, reservo_pacientes as rp
+from snw.reservo import historiales, reservo_bases, reservo_pacientes as rp
 from snw.reservo.reservo_catalogo import RESERVO_CLINICAS, clave_token
 from snw.seguridad.supresion import (bloquear_huella_baja, limpiar_cerrojos_baja_inactivos,
                                     telefonos_bloqueados_para_envio)
@@ -27,6 +28,7 @@ class Periodo(BaseModel):
     clinica: str
     desde: date
     hasta: date
+    actualizar_cache: bool = False
 
 
 class Solicitud(Periodo):
@@ -76,6 +78,7 @@ def configurar_tablas(cur):
           FOREIGN KEY (job_id) REFERENCES reservo_exportaciones_usuario(id) ON DELETE CASCADE
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
     """)
+    historiales.configurar(cur)
     cur.execute("SHOW INDEX FROM reservo_citas_borrador WHERE Key_name='idx_borrador_cliente'")
     if not cur.fetchone():
         cur.execute("ALTER TABLE reservo_citas_borrador ADD INDEX idx_borrador_cliente (job_id,uuid)")
@@ -105,9 +108,9 @@ def crear(body, operador):
         raise HTTPException(409, detail="Configura el token de Reservo de esta clínica.")
     with conectar() as conn, conn.cursor() as cur:
         try:
-            cur.execute("INSERT INTO reservo_exportaciones_usuario (operador,clinica,autor,desde,hasta,nombre)"
-                        " VALUES (%s,%s,%s,%s,%s,%s)",
-                        (operador, body.clinica, autor, body.desde, body.hasta, nombre))
+            cur.execute("INSERT INTO reservo_exportaciones_usuario (operador,clinica,autor,desde,hasta,nombre,actualizar_cache)"
+                        " VALUES (%s,%s,%s,%s,%s,%s,%s)",
+                        (operador, body.clinica, autor, body.desde, body.hasta, nombre, body.actualizar_cache))
         except IntegrityError as exc:
             if exc.args[0] == 1062:
                 raise HTTPException(409, detail="Ya tienes una exportación en curso.") from exc
@@ -187,15 +190,14 @@ def cancelar(job_id, operador):
     return {"ok": True}
 
 
-def _paginas(cliente, ruta, parametros):
+async def _paginas(cliente, ruta, parametros):
     # Solo extraer el cursor. Nunca enviar el token a una URL devuelta por la API.
     vistos = set()
     for _ in range(rp.MAX_PAGINAS):
-        time.sleep(0.5)
-        pagina = cliente.consultar_pagina(ruta, parametros)
+        pagina = await cliente.consultar_pagina(ruta, parametros)
         if "pagina_siguiente" not in pagina:
             raise rp.ReservoError("Reservo no confirmó la paginación de las citas.")
-        yield from pagina["resultados"]
+        yield pagina["resultados"]
         enlace = pagina["pagina_siguiente"]
         if not enlace:
             return
@@ -209,25 +211,27 @@ def _paginas(cliente, ruta, parametros):
     raise rp.ReservoError("Se alcanzó el límite de páginas de Reservo.")
 
 
-def _autor(cliente, cita_id, usuarios, *, directorio):
+async def _autor(cliente, cita_id, *, directorio):
+    usuarios = {}
     autor = ""
-    for evento in _paginas(cliente, f"citas/{cita_id}/historial/", {}):
-        usuario = evento.get("usuario")
-        if not isinstance(usuario, dict):
-            continue
-        uid = str(usuario.get("uuid") or "").strip()
-        if not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", uid):
-            continue
-        nombre = rp.texto_cliente(usuario, "username", 255)
-        if uid not in usuarios or (nombre and not usuarios[uid]):
-            usuarios[uid] = nombre
-        motivo = unicodedata.normalize("NFD", str(evento.get("motivo") or "").casefold())
-        motivo = "".join(c for c in motivo if not unicodedata.combining(c))
-        if not autor and re.fullmatch(r"creacion\s+de\s+(la\s+)?cita\.?", motivo.strip()):
-            autor = uid
-            if not directorio:
-                break
-    return autor
+    async for eventos in _paginas(cliente, f"citas/{cita_id}/historial/", {}):
+        for evento in eventos:
+            usuario = evento.get("usuario")
+            if not isinstance(usuario, dict):
+                continue
+            uid = str(usuario.get("uuid") or "").strip()
+            if not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", uid):
+                continue
+            nombre = rp.texto_cliente(usuario, "username", 255)
+            if uid not in usuarios or (nombre and not usuarios[uid]):
+                usuarios[uid] = nombre
+            motivo = unicodedata.normalize("NFD", str(evento.get("motivo") or "").casefold())
+            motivo = "".join(c for c in motivo if not unicodedata.combining(c))
+            if not autor and re.fullmatch(r"creacion\s+de\s+(la\s+)?cita\.?", motivo.strip()):
+                autor = uid
+                if not directorio:
+                    return autor, usuarios
+    return autor, usuarios
 
 
 class Cancelada(Exception):
@@ -259,7 +263,7 @@ def _guardar_contactos(cur, job, pacientes, permitidos):
     limpiar_cerrojos_baja_inactivos(cur, cerrojos)
 
 
-def _progreso(job, fase, pendientes, *, fecha, vistos, usuarios, contactos):
+def _progreso(job, fase, pendientes, *, fecha, vistos, usuarios, contactos, cliente, nuevos):
     permitidos = set(contactos) - telefonos_bloqueados_para_envio(set(contactos)) if contactos else set()
     with conectar() as conn, conn.cursor() as cur:
         cur.execute("SELECT estado FROM reservo_exportaciones_usuario WHERE id=%s AND activa=1 FOR UPDATE",
@@ -272,6 +276,7 @@ def _progreso(job, fase, pendientes, *, fecha, vistos, usuarios, contactos):
                 " ON DUPLICATE KEY UPDATE username=COALESCE(VALUES(username),username),"
                 " ultima_deteccion=CURRENT_TIMESTAMP",
                 [(job["clinica"], uid, nombre) for uid, nombre in pendientes.items()])
+        historiales.guardar(cur, cliente, job, nuevos)
         if permitidos:
             _guardar_contactos(cur, job, contactos, permitidos)
         # El cursor y los resultados quedan confirmados en la misma transacción.
@@ -295,7 +300,52 @@ def _progreso(job, fase, pendientes, *, fecha, vistos, usuarios, contactos):
     contactos.clear()
 
 
-def _buscar(job, cliente):
+async def _resolver_pagina(cliente, job, pagina, vistos, cur, guardar):
+    citas = {}
+    for cita in pagina:
+        if not isinstance(cita, dict) or not cita.get("uuid"):
+            raise rp.ReservoError("Reservo devolvió una cita sin identificador.")
+        marca = sha256(str(cita["uuid"]).encode()).hexdigest()
+        if marca not in vistos:
+            citas.setdefault(marca, cita)
+    marcas = list(citas)
+    for i in range(0, len(marcas), 250):
+        tramo = marcas[i:i+250]
+        cache = historiales.leer(cur, cliente, job, tramo)
+        for inicio in range(0, len(tramo), cliente.concurrencia):
+            lote = tramo[inicio:inicio+cliente.concurrencia]
+            tareas = {m: asyncio.create_task(_autor(cliente, citas[m]["uuid"], directorio=not job["autor"]))
+                      for m in lote if m not in cache}
+            # Mantener el orden de Reservo aunque las respuestas lleguen desordenadas.
+            try:
+                if tareas:
+                    pendientes = set(tareas.values())
+                    while pendientes:
+                        _, pendientes = await asyncio.wait(pendientes, timeout=4)
+                        if pendientes:
+                            guardar()
+                fallo = None
+                for marca in lote:
+                    if marca in cache:
+                        cliente.aciertos += 1
+                        yield marca, citas[marca], cache[marca], {}, True
+                    elif tareas[marca].exception():
+                        fallo = fallo or tareas[marca].exception()
+                    else:
+                        autor, usuarios = tareas[marca].result()
+                        yield marca, citas[marca], autor, usuarios, False
+                if fallo:
+                    raise fallo
+            finally:
+                for tarea in tareas.values():
+                    if not tarea.done():
+                        tarea.cancel()
+                if tareas:
+                    await asyncio.gather(*tareas.values(), return_exceptions=True)
+
+
+async def _buscar(job, cliente, cur):
+    nuevos = {}
     directorio = not job["autor"]
     usuarios = dict.fromkeys(json.loads(job.get("usuarios") or "[]"))
     vistos = set(json.loads(job.get("revisadas_dia") or "[]"))
@@ -305,40 +355,37 @@ def _buscar(job, cliente):
 
     def guardar(fase="BUSCANDO"):
         _progreso(job, fase, pendientes, fecha=fecha, vistos=vistos, usuarios=usuarios,
-                  contactos={p["telefono_1"]: p for p in pacientes.values()})
+                  cliente=cliente, nuevos=nuevos, contactos={p["telefono_1"]: p for p in pacientes.values()})
         pacientes.clear()
+        nuevos.clear()
 
     while True:
         params = {"fecha_inicial": fecha.isoformat(), "fecha_final": fecha.isoformat()}
         try:
-            for cita in _paginas(cliente, "citas/", params):
-                cita_id = cita.get("uuid")
-                if not cita_id:
-                    raise rp.ReservoError("Reservo devolvió una cita sin identificador.")
-                marca = sha256(str(cita_id).encode()).hexdigest()
-                if marca in vistos:
-                    continue
-                detectados = {}
-                autor = _autor(cliente, cita_id, detectados, directorio=directorio)
-                persona = rp.cliente_valido(cita) if not directorio and autor == job["autor"] else None
-                if persona:
-                    uid = rp.normalizar_cliente_uuid(persona["uuid"])
-                    pacientes[uid] = {"uuid": uid, **{k: persona.get(k) for k in (
-                        "nombre", "apellido_paterno", "apellido_materno", "telefono_1")}}
-                for uid, nombre in detectados.items():
-                    if uid not in usuarios or (nombre and not usuarios[uid]):
-                        usuarios[uid] = pendientes[uid] = nombre
-                vistos.add(marca)
-                job["revisadas"] += 1
-                if not autor:
-                    job["sin_autor"] += 1
-                if directorio:
-                    job["coincidencias"] = len(usuarios)
-                elif autor == job["autor"]:
-                    job["coincidencias"] += 1
-                if time.monotonic() - avance >= 4:
-                    guardar()
-                    avance = time.monotonic()
+            async for pagina in _paginas(cliente, "citas/", params):
+                async for marca, cita, autor, detectados, reutilizado in _resolver_pagina(
+                        cliente, job, pagina, vistos, cur, guardar):
+                    if not reutilizado:
+                        nuevos[marca] = autor
+                    persona = rp.cliente_valido(cita) if not directorio and autor == job["autor"] else None
+                    if persona:
+                        uid = rp.normalizar_cliente_uuid(persona["uuid"])
+                        pacientes[uid] = {"uuid": uid, **{k: persona.get(k) for k in (
+                            "nombre", "apellido_paterno", "apellido_materno", "telefono_1")}}
+                    for uid, nombre in detectados.items():
+                        if uid not in usuarios or (nombre and not usuarios[uid]):
+                            usuarios[uid] = pendientes[uid] = nombre
+                    vistos.add(marca)
+                    job["revisadas"] += 1
+                    if not autor:
+                        job["sin_autor"] += 1
+                    if directorio:
+                        job["coincidencias"] = len(usuarios)
+                    elif autor == job["autor"]:
+                        job["coincidencias"] += 1
+                    if len(pacientes) >= 100 or time.monotonic() - avance >= 4:
+                        guardar()
+                        avance = time.monotonic()
         except rp.ReservoError:
             # Solo se confirman historiales completos. Si falla MySQL se
             # conserva el punto anterior sin repetir una escritura incierta.
@@ -412,6 +459,20 @@ def _publicar(job, pacientes):
             cur.execute("SELECT RELEASE_LOCK('snw-reservo-listas')")
 
 
+async def _ejecutar_busqueda(job, cliente, cur):
+    inicio = time.monotonic()
+    inicial = job["revisadas"]
+    try:
+        async with cliente.http:
+            await _buscar(job, cliente, cur)
+    finally:
+        duracion = max(time.monotonic() - inicio, 0.001)
+        print(f"[RESERVO] búsqueda={job['id']} duración_s={duracion:.2f} "
+              f"revisadas={job['revisadas'] - inicial} cache={cliente.aciertos} "
+              f"solicitudes={cliente.solicitudes} solicitudes_s={cliente.solicitudes / max(1, duracion):.2f} "
+              f"reintentos={cliente.reintentos}", flush=True)
+
+
 def procesar():
     disponibles = (" FROM reservo_exportaciones_usuario j LEFT JOIN reservo_citas_avance a ON a.job_id=j.id"
                    " WHERE j.activa=1 AND (a.reintentar_en IS NULL OR a.reintentar_en<=UTC_TIMESTAMP())"
@@ -432,6 +493,7 @@ def procesar():
         error = None
         buscando = not job["base_id"] and job["estado"] != "PUBLICANDO"
         temporal = False
+        cliente = None
         try:
             if job["estado"] == "PUBLICANDO" and not job["base_id"]:
                 cur.execute("SELECT * FROM reservo_citas_borrador WHERE job_id=%s", (job["id"],))
@@ -449,12 +511,10 @@ def procesar():
                                 " WHERE id=%s AND activa=1", (job["id"],))
                 cur.execute("UPDATE reservo_exportaciones_usuario SET estado='BUSCANDO',error=NULL"
                             " WHERE id=%s AND activa=1", (job["id"],))
-                token = (config_all(refresh=True).get(clave_token(job["clinica"])) or "").strip()
-                cliente = rp.ClienteReservo(token)
-                try:
-                    _buscar(job, cliente)
-                finally:
-                    cliente.close()
+                cfg = config_all(refresh=True)
+                token = (cfg.get(clave_token(job["clinica"])) or "").strip()
+                cliente = historiales.ClienteHistoriales(token, cfg)
+                asyncio.run(_ejecutar_busqueda(job, cliente, cur))
                 auditoria_registrar(job["operador"], "reservo_citas_resultado", str(job["id"]),
                                     f"Coincidencias: {job['coincidencias']}")
                 return True
@@ -480,6 +540,8 @@ def procesar():
                 return True
             intento = avance["intentos"]
             espera = ESPERAS_REINTENTO[intento] if temporal and intento < len(ESPERAS_REINTENTO) else None
+            if espera and cliente:
+                espera = max(espera, math.ceil(cliente.pausa - time.monotonic()))
             cur.execute("UPDATE reservo_exportaciones_usuario j JOIN reservo_citas_avance a ON a.job_id=j.id"
                         " SET j.activa=%s,j.estado=%s,j.error=%s,a.intentos=a.intentos+1,"
                         " a.reintentar_en=TIMESTAMPADD(SECOND,%s,UTC_TIMESTAMP()) WHERE j.id=%s AND j.activa=1",
@@ -497,9 +559,21 @@ def procesar():
         return True
 
 
+def _limpiar_cache():
+    with conectar() as conn, conn.cursor() as cur:
+        cur.execute("DELETE FROM reservo_autores_cache WHERE vence<=UTC_TIMESTAMP() ORDER BY vence LIMIT 1000")
+        conn.commit()
+        return cur.rowcount
+
+
 async def loop_trabajos():
+    limpieza = 0
     while True:
         try:
+            if time.monotonic() >= limpieza:
+                limpieza = time.monotonic() + 600
+                if await asyncio.to_thread(_limpiar_cache) == 1000:
+                    limpieza = time.monotonic() + 10
             if await asyncio.to_thread(procesar):
                 continue
         except Exception as exc:

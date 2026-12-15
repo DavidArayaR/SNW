@@ -17,6 +17,7 @@ from urllib.parse import parse_qs, urlparse
 from zoneinfo import ZoneInfo
 
 import httpx
+from snw.rendimiento import medir, procesamiento
 import pymysql
 from snw.mensajeria import reservas_programadas
 from snw.pacientes.telefono import normalizar_telefono
@@ -505,6 +506,24 @@ def telefono_cliente(cliente: dict) -> str | None:
     return None
 
 
+def validar_respuesta_pagina(respuesta):
+    if respuesta.status_code in (401, 403):
+        raise ReservoError("Reservo rechazó el token o sus permisos.", status_code=respuesta.status_code)
+    if respuesta.status_code == 429:
+        raise ReservoError("Reservo mantiene temporalmente el límite de solicitudes.", status_code=429)
+    if respuesta.status_code >= 500:
+        raise ReservoError("Reservo presenta un error temporal.", status_code=respuesta.status_code)
+    if not respuesta.is_success:
+        raise ReservoError("Reservo rechazó la consulta.", status_code=respuesta.status_code)
+    try:
+        datos = respuesta.json()
+    except ValueError as exc:
+        raise ReservoError("Reservo devolvió una respuesta que no es JSON.") from exc
+    if not isinstance(datos, dict) or not isinstance(datos.get("resultados"), list):
+        raise ReservoError("La respuesta de Reservo no tiene el formato esperado.")
+    return datos
+
+
 class ClienteReservo:
     """Cliente HTTP de solo lectura con autenticación propia de cada clínica."""
 
@@ -550,7 +569,9 @@ class ClienteReservo:
             raise ReservoError("Ruta de citas no válida.")
         for intento in range(MAX_REINTENTOS + 1):
             try:
-                respuesta = self._cliente.get(ruta, params=parametros)
+                with medir("reservo") as metrica:
+                    respuesta = self._cliente.get(ruta, params=parametros)
+                    metrica["http"] = respuesta.status_code
             except httpx.TimeoutException as exc:
                 if intento < MAX_REINTENTOS:
                     self._sleeper(min(2 ** intento, 4))
@@ -571,21 +592,7 @@ class ClienteReservo:
                         segundos = 2 ** intento
                     self._sleeper(segundos)
                     continue
-            if respuesta.status_code in (401, 403):
-                raise ReservoError("Reservo rechazó el token o sus permisos.", status_code=respuesta.status_code)
-            if respuesta.status_code == 429:
-                raise ReservoError("Reservo mantiene temporalmente el límite de solicitudes.", status_code=429)
-            if respuesta.status_code >= 500:
-                raise ReservoError("Reservo presenta un error temporal.", status_code=respuesta.status_code)
-            if not respuesta.is_success:
-                raise ReservoError("Reservo rechazó la consulta.", status_code=respuesta.status_code)
-            try:
-                datos = respuesta.json()
-            except ValueError as exc:
-                raise ReservoError("Reservo devolvió una respuesta que no es JSON.") from exc
-            if not isinstance(datos, dict) or not isinstance(datos.get("resultados"), list):
-                raise ReservoError("La respuesta de Reservo no tiene el formato esperado.")
-            return datos
+            return validar_respuesta_pagina(respuesta)
         raise ReservoError("No se pudo completar la consulta a Reservo.")
 
     def iterar_citas(self, desde: dt.date, hasta: dt.date, *, dias_por_tramo: int = 31,
@@ -1295,7 +1302,8 @@ def procesar_siguiente() -> bool:
     job = _claim_job()
     if not job:
         return False
-    _procesar(job)
+    with procesamiento("sincronizacion_reservo"):
+        _procesar(job)
     return True
 
 

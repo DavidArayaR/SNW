@@ -994,7 +994,9 @@ def procesar_siguiente():
                         (job["id"],))
             conn.commit()
             try:
-                _procesar(conn, cur, job)
+                from snw.rendimiento import procesamiento
+                with procesamiento("recuperacion_reservo"):
+                    _procesar(conn, cur, job)
             except ReservoError as exc:
                 conn.rollback()
                 cur.execute("SELECT intentos FROM recuperacion_analisis WHERE solicitud=%s", (job["id"],))

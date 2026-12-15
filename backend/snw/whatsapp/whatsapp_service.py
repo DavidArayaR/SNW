@@ -22,6 +22,7 @@ from datetime import datetime
 from typing import Callable
 
 import httpx
+from snw.rendimiento import medir
 from pymysql.err import MySQLError, OperationalError
 
 from db import conectar, config_all, config_get, log_error, tabla_pacientes
@@ -474,13 +475,15 @@ class WhatsAppApiClient:
                             break
                         await self._esperar(min(turno, 1.0))
                     self._comprobar_envio()
-                if self.cliente_compartido is not None:
-                    resp = await asyncio.to_thread(
-                        cliente.request, metodo, url, json=json, params=params,
-                        headers=self._headers())
-                else:
-                    resp = await cliente.request(metodo, url, json=json, params=params,
-                                                 headers=self._headers())
+                with medir("meta") as metrica:
+                    if self.cliente_compartido is not None:
+                        resp = await asyncio.to_thread(
+                            cliente.request, metodo, url, json=json, params=params,
+                            headers=self._headers())
+                    else:
+                        resp = await cliente.request(metodo, url, json=json, params=params,
+                                                     headers=self._headers())
+                    metrica["http"] = resp.status_code
                 gobernador.registrar_respuesta(resp.headers)
                 if resp.status_code in (200, 201):
                     if throughput:

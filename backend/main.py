@@ -98,6 +98,7 @@ from snw.pacientes import servicio_areas, sincronizar_estados
 from snw.reagendamiento import paciente_reagendar
 from snw.reagendamiento import reagendar_batches
 from snw.reservo import reservo_pacientes, citas_usuario
+from snw.rendimiento import loop_metricas, procesamiento
 from snw.reservo import recuperacion_pacientes
 from snw.reservo import reservo_bases
 from snw.seguridad import retencion_datos
@@ -7607,7 +7608,8 @@ def procesar_job(job_id: str) -> None:
     # El middleware HTTP puede cerrar su captura antes de que termine el envío.
     with accion_de_error("procesar envío manual", captura_independiente=True):
         try:
-            _procesar_job(job_id)
+            with procesamiento("envio"):
+                _procesar_job(job_id)
         except Exception as e:
             log_error(f"procesar_job({job_id})", e)
             job = JOBS.get(job_id)
@@ -10332,6 +10334,7 @@ async def _arrancar_scheduler_programados() -> None:
         await asyncio.to_thread(retencion_datos.asegurar_esquema)
     except Exception as exc:
         log_error("preparar esquema de retención de datos", exc)
+    asyncio.create_task(loop_metricas())
     asyncio.create_task(_loop_retencion_datos())
     asyncio.create_task(sincronizar_estados.loop_diario())
     asyncio.create_task(prepago.loop_recordatorios())

@@ -19,6 +19,7 @@ from dotenv import load_dotenv
 from snw.infraestructura.legacy_config_secrets import leer_credencial_antigua
 from snw.pacientes.telefono import normalizar_telefono
 from snw.whatsapp.whatsapp_channels import CENTROS, claves_centro
+from snw.rendimiento import CursorMedido
 from snw.reservo.reservo_catalogo import (
     RESERVO_CLINICAS, clave_estado_atendido, clave_estado_verificado, clave_umbral_recuperacion,
     clave_cobertura_recuperacion,
@@ -441,6 +442,9 @@ def _migrar_permisos_acciones_legacy(permisos: str, rol: str) -> str:
 CONFIG_DEFAULTS = {
     # App / envío
     "reservo_tratamientos_cache_minutos": "30",
+    "reservo_citas_concurrencia": "5",
+    "reservo_citas_por_segundo": "2",
+    "reservo_citas_cache_dias": "7",
     "entorno": "desarrollo",
     "metodo_envio": "simulado",
     "numeros_prueba_dev": "",
@@ -2276,7 +2280,7 @@ def conectar(entorno: str | None = None):
         password=os.getenv("DB_CONTRASENA", ""),
         database=os.getenv("DB_NOMBRE", "snw_base"),
         charset="utf8mb4",
-        cursorclass=pymysql.cursors.DictCursor,
+        cursorclass=CursorMedido,
     )
 
 

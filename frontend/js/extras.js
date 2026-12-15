@@ -209,7 +209,8 @@
     try {
       const datosBusqueda = { clinica: $("citasClinica").value,
         desde: $("citasDesde").value, hasta: $("citasHasta").value };
-      if (!directorio) Object.assign(datosBusqueda, { autor, nombre: $("citasNombre").value.trim() });
+      if (!directorio) Object.assign(datosBusqueda, { autor, nombre: $("citasNombre").value.trim(),
+        actualizar_cache: $("actualizarAutores").checked });
       await pedir(directorio ? apiUsuarios : apiCitas, "POST", datosBusqueda, "");
     } catch (error) {
       mostrarResultadoPrueba(error.message, "error");

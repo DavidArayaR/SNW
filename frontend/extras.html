@@ -13,7 +13,7 @@
   <link rel="stylesheet" href="css/layout.css?v=navcolor1">
   <link rel="stylesheet" href="css/refinamiento.css?v=merge-frontend1">
   <link rel="stylesheet" href="css/estilo-nuevo.css?v=ui-unslop1">
-  <link rel="stylesheet" href="css/extras.css?v=directorio-reservo1">
+  <link rel="stylesheet" href="css/extras.css?v=cache-citas1">
   <script src="js/tema.js?v=scrollbar1"></script>
 </head>
 <body data-pagina="extras">
@@ -127,6 +127,8 @@
                   <input id="citasNombre" type="text" required maxlength="100" placeholder="Ej. citas_francisca">
                   <small class="field__hint">SNW añade la clínica, el mes inicial y el año.</small></div>
               </div>
+              <label class="field__hint"><input id="actualizarAutores" type="checkbox">
+                Volver a consultar quién creó cada cita, aunque SNW ya lo tenga guardado</label>
               <div class="extras-heading">
                 <p>Un contacto por teléfono chileno válido, sin bajas ni eliminados. En las últimas 10 búsquedas puedes transformar el resultado en una base de Mensajería sin enviar mensajes.</p>
                 <button id="crearBaseCitas" type="submit" class="btn btn--primary" disabled>Buscar pacientes</button>
@@ -160,6 +162,6 @@
     <div class="toast extras-toast" id="toastModal" role="status" aria-atomic="true"></div>
   </dialog>
   <script src="js/layout.js?v=reservo-nav2"></script>
-  <script src="js/extras.js?v=citas-avance1"></script>
+  <script src="js/extras.js?v=cache-citas1"></script>
 </body>
 </html>
