@@ -467,7 +467,9 @@ $("#btnRestablecerBotones")?.addEventListener("click", () => {
   const crm = actual.find((b) => b.tipo === "crm");
   const reagendar = actual.find((b) => b.accion === "reagendar") ||
     (/\{(?:nombre_paciente|nombre_doc)\}/.test(inpMensaje.value) ? { tipo: "reagendar", texto: "Sí, quiero reagendar", accion: "reagendar" } : null);
-  establecerBotones([reagendar || crm || BOTONES_INICIALES[0], BOTONES_INICIALES[1], BOTONES_INICIALES[2]]);
+  establecerBotones(valTemplateCategoria() === "UTILITY" && !reagendar
+    ? [BOTONES_INICIALES[2]]
+    : [reagendar || crm || BOTONES_INICIALES[0], BOTONES_INICIALES[1], BOTONES_INICIALES[2]]);
   refrescarEditor();
 });
 
@@ -1372,6 +1374,7 @@ async function consultarPreview(solicitud) {
     const res = await fetch(`${API_URL}/previsualizar`, {
       method: "POST", headers: authHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({ plantilla_id: activaId, centro: inpCentroPlantilla?.value || null, texto: inpMensaje.value,
+        whatsapp_template_categoria: valTemplateCategoria(),
         encabezado_media_id: encabezadoMediaActivo(),
         encabezado_texto: encabezadoTextoActivo(),
         pie_texto: inpPieTexto.value.trim(), ejemplos: ejemplosPreview(), botones: botonesDelEditor() }),
@@ -1586,7 +1589,47 @@ function validarComodines() {
   }
 }
 
+let avisoCanalInsertado = null;
+
+function telefonoAtencion() {
+  const centro = cuentaDePlantilla(inpCentroPlantilla.value);
+  const numero = centro?.crmPhoneNumber || "";
+  return centro?.activa !== false && /^\+?[1-9]\d{7,14}$/.test(numero)
+    ? "+" + numero.replace(/^\+/, "") : "";
+}
+
+function mostrarCategoria() {
+  const utilidad = valTemplateCategoria() === "UTILITY";
+  const p = activaId && plantillas.find((x) => x.id === activaId);
+  $("#hintCategoria").textContent = p?.whatsapp_template_id
+    ? "La categoría ya está registrada en Meta. Para cambiarla, crea una nueva plantilla."
+    : utilidad ? "Para avisos de servicio sin promociones. Meta revisará la categoría solicitada."
+      : "Para promociones, descuentos y campañas comerciales.";
+  $("#hintBotonesMarketing").hidden = utilidad;
+  $("#hintBotonesUtilidad").hidden = !utilidad;
+  $("#avisoCanalUtilidad").hidden = !utilidad || inpMensaje.disabled || !!inpMensaje.value.trim();
+  if (!$("#avisoCanalUtilidad").hidden) {
+    const numero = telefonoAtencion();
+    $("#btnAvisoCanal").disabled = !numero;
+    $("#hintAvisoCanal").textContent = numero
+      ? `El aviso incluirá el número de atención ${numero} como texto fijo.`
+      : inpCentroPlantilla.value ? "Configura el número de WhatsApp del CRM en Configuración → Clínicas."
+        : "Selecciona una clínica para usar su número de atención.";
+  }
+}
+
+$("#btnAvisoCanal").addEventListener("click", () => {
+  const numero = telefonoAtencion();
+  if (inpMensaje.disabled || inpMensaje.value.trim() || !numero || valTemplateCategoria() !== "UTILITY") return;
+  const centro = cuentaDePlantilla(inpCentroPlantilla.value);
+  avisoCanalInsertado = { codigo: centro.codigo, numero };
+  inpMensaje.value = `Hola, {nombre}. Esperamos que estés bien. 😊\n\nTe informamos que el nuevo número de atención por WhatsApp de ${centro.nombre} es *${numero}*.\n\nGuarda este contacto para comunicarte con nuestro equipo cuando lo necesites.`;
+  refrescarEditor();
+  inpMensaje.focus();
+});
+
 function refrescarEditor() {
+  mostrarCategoria();
   actualizarContador();
   validarComodines();
   actualizarPreview();
@@ -1595,6 +1638,11 @@ function refrescarEditor() {
 
 if (inpArea) inpArea.addEventListener("change", refrescarEditor);
 inpCentroPlantilla?.addEventListener("change", () => {
+  if (avisoCanalInsertado && inpMensaje.value.includes(avisoCanalInsertado.numero)
+      && inpCentroPlantilla.value !== avisoCanalInsertado.codigo) {
+    inpCentroPlantilla.value = avisoCanalInsertado.codigo;
+    return toast("Quita el número del aviso antes de cambiar de clínica.", "error");
+  }
   pintarCuentaPlantillaEditor();
   actualizarAppIdMetaClinica();
   refrescarEditor();
@@ -1930,7 +1978,7 @@ function actualizarBloqueoCampos() {
     ? "El idioma del template es definitivo y no se puede cambiar una vez creado."
     : "";
   inpTemplateCategoria.title = yaTieneTemplate
-    ? "La categoría no se puede cambiar una vez que el template fue aprobado por Meta."
+    ? "La categoría está registrada en Meta."
     : "";
 }
 
@@ -1946,6 +1994,7 @@ function abrir(id) {
   formEl.style.display = "";
   tituloForm.textContent = (PUEDE_EDITAR_PLANTILLAS && esPlantillaEditable(p)) ? `Editando: ${p.nombre}` : p.nombre;
   inpNombre.value = p.nombre;
+  avisoCanalInsertado = null;
   inpMensaje.value = p.texto;
   inpEncabezadoTexto.value = p.encabezado_texto || "";
   inpPieTexto.value = p.pie_texto || "";
@@ -1971,8 +2020,6 @@ function abrir(id) {
   pintarCuentaPlantillaEditor();
   if (hayTemplateMeta) {
     inpTemplateLang.value = p.whatsapp_template_lang || "es";
-    // Todas las plantillas son categoría Marketing; una plantilla antigua con
-    // otra categoría conserva la suya (Meta no permite cambiarla ya creada).
     inpTemplateCategoria.value = p.whatsapp_template_categoria || "MARKETING";
   }
   renderEstadoMeta(p);
@@ -2013,6 +2060,7 @@ function modoNueva() {
   formEl.style.display = "";
   tituloForm.textContent = "Nueva plantilla";
   inpNombre.value = "";
+  avisoCanalInsertado = null;
   inpMensaje.value = "";
   inpEncabezadoTexto.value = "";
   inpPieTexto.value = "";
@@ -2269,7 +2317,7 @@ formEl.addEventListener("submit", async (e) => {
   }
   if (hayTemplateMeta && !whatsapp_template_categoria) {
     inpTemplateCategoria.classList.add("invalido");
-    return toast("Selecciona la categoría del template (Utility, Marketing o Authentication) para poder guardar la plantilla.", "error");
+    return toast("Selecciona Marketing o Utilidad para guardar la plantilla.", "error");
   }
   if (hayTemplateMeta && !/^[a-z0-9_]+$/.test(whatsapp_template)) {
     return toast("El nombre de la plantilla debe tener al menos una letra o número (se usa para el template de Meta).", "error");
@@ -2539,7 +2587,18 @@ inpNombre.addEventListener("input", () => {
 inpMensaje.addEventListener("input", refrescarEditor);
 if (hayTemplateMeta) {
   inpTemplateLang.addEventListener("change", actualizarEstadoBotonGuardar);
-  inpTemplateCategoria.addEventListener("change", actualizarEstadoBotonGuardar);
+  inpTemplateCategoria.addEventListener("change", () => {
+    const actuales = JSON.stringify(botonesDelEditor());
+    const baja = [BOTONES_INICIALES[2]];
+    // No descartar botones personalizados ni mensajes de CRM al cambiar de categoría.
+    if (valTemplateCategoria() === "UTILITY" && actuales === JSON.stringify(BOTONES_INICIALES)
+        && !/\{(?:nombre_paciente|nombre_doc)\}/.test(inpMensaje.value)) {
+      establecerBotones(baja);
+    } else if (valTemplateCategoria() === "MARKETING" && actuales === JSON.stringify(baja)) {
+      establecerBotones(BOTONES_INICIALES);
+    }
+    refrescarEditor();
+  });
 }
 
 buscadorEl.addEventListener("input", () => renderLista(buscadorEl.value));

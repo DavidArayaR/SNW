@@ -31,6 +31,7 @@ class SincronizarPlantillasIn(BaseModel):
 
 
 class PlantillaPreviaIn(BaseModel):
+    whatsapp_template_categoria: str | None = None
     plantilla_id: int | None = None
     centro: str | None = None
     texto: str

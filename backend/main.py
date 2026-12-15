@@ -4774,11 +4774,22 @@ def _resolver_botones_crm(botones, centro):
     return resultado
 
 
-def _validar_botones_obligatorios(botones, texto=""):
-    """Campañas y reagendamientos comparten las dos últimas acciones."""
+def _botones_borrador(botones, centro, categoria):
+    if botones is None and categoria == "UTILITY":
+        return [{"tipo": "respuesta", "texto": "Dar de baja", "accion": "baja"}]
+    return _resolver_botones_crm(botones, centro)
+
+
+def _validar_botones_obligatorios(botones, texto="", categoria="MARKETING"):
+    """Los avisos informativos conservan la baja sin exigir respuestas comerciales."""
     reagendar = bool({"nombre_paciente", "nombre_doc"}.intersection(variables_del_cuerpo(texto)))
     if isinstance(botones, list) and botones and isinstance(botones[0], dict):
         reagendar = reagendar or botones[0].get("accion") == "reagendar"
+    if categoria == "UTILITY" and not reagendar:
+        if not any(isinstance(b, dict) and b.get("tipo") == "respuesta" and b.get("accion") == "baja"
+                   for b in botones or []):
+            raise HTTPException(400, detail="Incluye el botón Dar de baja en el aviso de utilidad.")
+        return
     primero = (isinstance(botones, list) and len(botones) == 3
                 and isinstance(botones[0], dict) and
                 ((botones[0].get("tipo") == "respuesta" and botones[0].get("accion") == "reagendar")
@@ -4886,8 +4897,11 @@ def previsualizar_plantilla(body: PlantillaPreviaIn,
     borrador["encabezado_media_id"] = media_id
     borrador["encabezado_texto"] = encabezado_texto
     borrador["pie_texto"] = pie_texto
-    if "botones" in body.model_fields_set:
-        borrador["botones"] = _resolver_botones_crm(body.botones, body.centro or (actual or {}).get("centro_codigo"))
+    categoria = _validar_categoria_template(body.whatsapp_template_categoria or
+                                            borrador.get("whatsapp_template_categoria") or "MARKETING")
+    if "botones" in body.model_fields_set or not actual:
+        borrador["botones"] = _botones_borrador(
+            body.botones, body.centro or borrador.get("centro_codigo"), categoria)
     if (media_id != (actual or {}).get("encabezado_media_id") or
             encabezado_texto != ((actual or {}).get("encabezado_texto") or "")):
         borrador["whatsapp_header_format"] = None
@@ -4895,7 +4909,7 @@ def previsualizar_plantilla(body: PlantillaPreviaIn,
     vista = presentar_plantilla(borrador, body.ejemplos)
     if not actual or not _es_plantilla_protegida(actual):
         try:
-            _validar_botones_obligatorios(vista["botones"], borrador["texto"])
+            _validar_botones_obligatorios(vista["botones"], borrador["texto"], categoria)
         except HTTPException as exc:
             vista["errores"].append(exc.detail)
     if not actual:
@@ -5066,9 +5080,9 @@ def crear_plantilla(body: PlantillaIn, sesion: dict = Depends(exigir("plantillas
     pie_texto = (body.pie_texto or "").strip()
     vista = _exigir_revision_valida({"texto": body.texto, "encabezado_media_id": media_id,
                                      "encabezado_texto": encabezado_texto,
-                                     "pie_texto": pie_texto, "botones": _resolver_botones_crm(body.botones, body.centro)}, body.ejemplos)
+                                     "pie_texto": pie_texto, "botones": _botones_borrador(body.botones, body.centro, categoria)}, body.ejemplos)
 
-    _validar_botones_obligatorios(vista["botones"], body.texto)
+    _validar_botones_obligatorios(vista["botones"], body.texto, categoria)
     plantillas = leer_plantillas()
     clave = slug(body.clave or body.nombre)
 
@@ -5159,8 +5173,12 @@ def actualizar_plantilla(plantilla_id: int, body: PlantillaIn, sesion: dict = De
             _exigir_plantilla_en_alcance(sesion, p)
             if body.centro and body.centro != p.get("centro_codigo"):
                 raise HTTPException(409, detail="No se puede cambiar la WABA de una plantilla existente. Sincronízala desde la otra clínica.")
+            categoria = _validar_categoria_template(body.whatsapp_template_categoria)
+            if (p.get("whatsapp_template_id") and p.get("whatsapp_template_categoria")
+                    and categoria != p["whatsapp_template_categoria"]):
+                raise HTTPException(409, detail="La categoría ya está registrada. Crea una plantilla nueva para cambiarla.")
             if "botones" in body.model_fields_set:
-                body.botones = _resolver_botones_crm(body.botones, p.get("centro_codigo"))
+                body.botones = _botones_borrador(body.botones, p.get("centro_codigo"), categoria)
             encabezado_crudo = ((body.encabezado_texto if "encabezado_texto" in body.model_fields_set
                                  else p.get("encabezado_texto")) or "")
             encabezado_texto = encabezado_crudo.strip()
@@ -5245,12 +5263,11 @@ def actualizar_plantilla(plantilla_id: int, body: PlantillaIn, sesion: dict = De
             if "botones" in body.model_fields_set:
                 revision_borrador["botones"] = body.botones
             vista = _exigir_revision_valida(revision_borrador, body.ejemplos)
-            _validar_botones_obligatorios(vista["botones"], body.texto)
+            _validar_botones_obligatorios(vista["botones"], body.texto, categoria)
             if _aprobacion_plantilla(p) != "aprobada":
                 # Pendiente/rechazada: aún no existe en Meta. Si la edita su
                 # creador y estaba rechazada, vuelve a pendiente (pide revisión
                 # de nuevo).
-                categoria = _validar_categoria_template(body.whatsapp_template_categoria)
                 if body.nombre.strip() != p.get("nombre", ""):
                     raise HTTPException(
                         400,
@@ -5310,8 +5327,6 @@ def actualizar_plantilla(plantilla_id: int, body: PlantillaIn, sesion: dict = De
                                f"editar un template una vez al día): se podrá editar de nuevo en "
                                f"{horas_restantes} hora{'s' if horas_restantes != 1 else ''}.",
                     )
-            # La categoría del template es obligatoria para poder guardar.
-            categoria = _validar_categoria_template(body.whatsapp_template_categoria)
             # El nombre es permanente: una vez creada la plantilla no se puede
             # cambiar (solo eliminándola). La clave interna se deriva del nombre
             # al crear y quedaría desincronizada si se editara.

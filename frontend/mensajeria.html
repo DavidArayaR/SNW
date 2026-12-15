@@ -107,6 +107,20 @@
           <p id="cuentaWhatsappPlantilla" class="tpl-cuenta-editor" role="status"></p>
         </div>
 
+        <div class="field">
+          <label for="inpTemplateCategoria">Categoría en Meta</label>
+          <select id="inpTemplateCategoria" aria-describedby="hintCategoria">
+            <option value="MARKETING">Marketing</option>
+            <option value="UTILITY">Utilidad</option>
+            <option value="AUTHENTICATION" hidden disabled>Autenticación</option>
+          </select>
+          <p id="hintCategoria" class="field__hint"></p>
+          <div id="avisoCanalUtilidad" hidden>
+            <button type="button" class="btn btn--ghost" id="btnAvisoCanal">Usar aviso de cambio de WhatsApp</button>
+            <p id="hintAvisoCanal" class="field__hint" role="status"></p>
+          </div>
+        </div>
+
         <div class="field field--encabezado">
           <span class="encabezado__titulo">Encabezado (opcional)</span>
           <label class="encabezado__opcion" for="checkEncabezadoMultimedia">
@@ -190,7 +204,8 @@
             <button type="button" id="btnAgregarBoton" class="btn btn--ghost">+ Agregar botón</button>
             <button type="button" id="btnRestablecerBotones" class="btn btn--ghost">Usar botones requeridos</button>
           </div>
-          <p class="field__hint">En orden: Me interesa, No me interesa y Dar de baja. Al pulsar «Me interesa», el paciente recibirá una respuesta con el botón de call center y el mensaje preparado. En reagendamiento, el primer botón es «Sí, quiero reagendar». Meta revisará los cambios.</p>
+          <p id="hintBotonesMarketing" class="field__hint">En orden: Me interesa, No me interesa y Dar de baja. Al pulsar «Me interesa», el paciente recibirá una respuesta con el botón de call center y el mensaje preparado. En reagendamiento, el primer botón es «Sí, quiero reagendar». Meta revisará los cambios.</p>
+          <p id="hintBotonesUtilidad" class="field__hint" hidden>Para un aviso basta con «Dar de baja». Si usas datos de reagendamiento, conserva los tres botones de reagendamiento.</p>
           <div class="tpl-botones__guia"><i class="fa-solid fa-list" aria-hidden="true"></i><span><strong>¿Quieres mostrar una lista de opciones?</strong> Pulsa «Convertir en lista» en uno de los botones de respuesta de abajo. Se abrirá el editor para agregar las opciones y sus mensajes.</span></div>
           <div id="editorBotones" class="tpl-botones__lista" aria-label="Botones configurados"></div>
         </div>
@@ -234,9 +249,6 @@
         <!-- Nombre del template de Meta: se genera solo desde el nombre de la
              plantilla y se guarda por detrás; no se muestra al usuario. -->
         <input type="hidden" id="inpTemplate">
-        <!-- Categoría del template: todas las plantillas son Marketing, no se
-             elige ni se muestra. -->
-        <input type="hidden" id="inpTemplateCategoria" value="MARKETING">
         <!-- Idioma del template: por defecto español al crear una plantilla
              nueva. Una plantilla sincronizada desde Meta conserva el idioma
              real que tiene allá (puede no ser ninguna de las 3 opciones fijas
@@ -640,7 +652,7 @@
   <script src="js/layout.js?v=reservo-nav2"></script>
   <script src="js/pass-toggle.js"></script>
   <script src="js/plantilla-ia.js?v=sin-confirmacion1"></script>
-  <script src="js/app.js?v=rendimiento1"></script>
+  <script src="js/app.js?v=categoria-utilidad1"></script>
   <script src="vendor/bootstrap/bootstrap.bundle.min.js"></script>
 </body>
 </html>
