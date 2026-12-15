@@ -249,6 +249,27 @@ def probar(conectar):
             plan = cur.fetchall()
             assert any(p["key"] == "idx_numero" and p["type"] in ("ref", "range", "const")
                        for p in plan), (tabla, plan)
+        # Ficha pendiente de otra base, con un envío de la misma clínica.
+        cur.execute("CREATE TABLE pacientes_promo LIKE pacientes_dev")
+        cur.execute("INSERT INTO pacientes_promo(id, telefono) SELECT id, telefono FROM pacientes_dev "
+                    "WHERE id IN (1, 150, 201)")
+        def contar(clave):
+            return main._contar_elegibles_tabla("pacientes_promo", "produccion", "produccion",
+                                                emisor=emisor, clave_unica=clave)
+        def verificar(clave):
+            return habilitado(1, filas[0]["telefono"], "produccion", "pacientes_promo",
+                              emisor, clave_unica=clave)
+        assert contar(None) == contar("demo") == (3, 2, 1)
+        assert contar("promo") == (3, 3, 1)
+        assert not verificar(None) and not verificar("demo") and verificar("promo")
+        cur.execute("UPDATE pacientes_promo SET whatsapp_opt_out=1 WHERE id=1")
+        assert not verificar("promo") and contar("promo") == (3, 2, 1)
+        cur.execute("UPDATE pacientes_promo SET whatsapp_opt_out=0, estado='enviado' WHERE id=1")
+        assert not verificar("promo")
+        cur.execute("UPDATE pacientes_promo SET estado='pendiente' WHERE id=1")
+        cur.execute("UPDATE log_envios SET plantilla_clave='promo' WHERE whatsapp_message_id=%s", (mid,))
+        assert not verificar("promo") and contar("promo") == (3, 2, 1)
+        print("OK pendientes con otras plantillas, reservas, bajas y control del último momento")
         print("OK búsqueda por índice en historial y reservas")
         print("OK deduplicación y estados de entrega fuera de orden")
         print("OK pausa, cancelación, programado, rechazo, reinicio y resultado incierto")

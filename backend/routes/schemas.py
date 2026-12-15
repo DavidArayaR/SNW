@@ -52,6 +52,7 @@ class PruebaPlantillaIn(BaseModel):
 
 
 class EnvioIn(BaseModel):
+    incluir_otras_plantillas: bool = False
     pacientes: list[int] | None = None
     plantilla_id: int
     ambiente: str | None = None

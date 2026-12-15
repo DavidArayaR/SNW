@@ -54,7 +54,7 @@ def encolar(jid, job):
     if not job.get("envio_id"):
         raise HTTPException(503, detail="No se pudo crear el registro de envío.")
     datos = {k: job.get(k) for k in ("base", "ambiente", "area_id", "tabla_area", "usuario", "total",
-                                      "programado_id", "nombre_enviador", "envio_id", "invalidos")}
+                                      "programado_id", "nombre_enviador", "envio_id", "invalidos", "clave_unica")}
     datos["emisor"] = {k: job["emisor"].get(k) for k in ("codigo", "nombre", "phoneNumberId", "phoneNumber")}
     datos["plantilla"] = {k: job["plantilla"].get(k) for k in ("id", "nombre", "whatsapp_template_id")}
     datos["firma"] = firma(job["plantilla"])

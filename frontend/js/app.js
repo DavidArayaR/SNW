@@ -2706,7 +2706,7 @@ let consultaManualConf = 0;
 
 // Solo se bloquean los controles de envío de la card: el resto (tabs, lista,
 // programar, otras bases) sigue usable para lanzar otro envío en paralelo.
-const CONTROLES_ENVIO_CONF = ["btnLanzarConf", "selBaseConf", "checkBasesClinicaConf", "selCentroConf", "selLimiteModoConf", "limiteRangeConf", "limiteNumConf"];
+const CONTROLES_ENVIO_CONF = ["btnLanzarConf", "selBaseConf", "checkBasesClinicaConf", "checkOtrasPlantillasConf", "selCentroConf", "selLimiteModoConf", "limiteRangeConf", "limiteNumConf"];
 function setBloqueoEnvioConf(bloquear) {
   envioEnCursoConf = bloquear;
   actualizarBotonPausaConf();
@@ -2806,6 +2806,7 @@ function abrirModalConf(id = tplSelId) {
   if (!p) return;
   tplSelId = id;
   confPlantillaId = id;
+  $("#checkOtrasPlantillasConf").checked = false;
   maxManualConf = 0;
   disponiblesBaseManualConf = 0;
   disponiblesMetaManualConf = null;
@@ -3148,11 +3149,21 @@ function mostrarTratamientosEnvio(selector, base, nombres, actualizar) {
   panel.querySelector("div").replaceChildren(...opciones);
 }
 
+function incluirOtrasPlantillasConf() {
+  return ambienteEnvioConf() === "produccion" && $("#checkOtrasPlantillasConf").checked;
+}
+
+$("#checkOtrasPlantillasConf").addEventListener("change", actualizarResumenConf);
+
 async function actualizarResumenConf() {
   const dd = $("#confDestinatarios");
   const filaCosto = $("#filaCostoConf");
   const consulta = ++consultaManualConf;
   const base = baseSeleccionadaConf();
+  const otras = $("#checkOtrasPlantillasConf");
+  $("#opcionOtrasPlantillasConf").hidden = !confPlantillaId || ambienteEnvioConf() !== "produccion";
+  if (otras.dataset.base !== base) otras.checked = false;
+  otras.dataset.base = base;
   const tratamientos = tratamientosEnvio("#tratamientosConf", base);
   dd.textContent = "Contando pacientes...";
   filaCosto.hidden = true;
@@ -3175,6 +3186,7 @@ async function actualizarResumenConf() {
   try {
     const espId = areaEnvioId();
     const cuerpoEnvio = { plantilla_id: confPlantillaId, ambiente: ambienteEnvioConf(), tratamientos };
+    cuerpoEnvio.incluir_otras_plantillas = incluirOtrasPlantillasConf();
     cuerpoEnvio.centro = $("#selCentroConf")?.value || null;
     if (espId != null) cuerpoEnvio.area_id = espId;
     const listaReservoId = idListaReservo(baseSeleccionadaConf());
@@ -3341,6 +3353,9 @@ $("#btnLanzarConf").addEventListener("click", () => {
     ? baseEl.selectedOptions[0].textContent : "";
   $("#mensajeIniciarConf").textContent =
     `¿Iniciar el envío de "${nombre}" para hasta ${dest} paciente(s)${base ? ` de ${base}` : ""} desde ${centro.nombre} (${centro.phoneNumber})?`;
+  if (incluirOtrasPlantillasConf()) {
+    $("#mensajeIniciarConf").textContent += " Se incluirán pendientes que recibieron otras plantillas de esta clínica.";
+  }
   $("#modalIniciarConf").hidden = false;
 });
 $("#btnNoIniciarConf").addEventListener("click", () => {
@@ -3382,6 +3397,7 @@ $("#btnConfirmarIniciarConf").addEventListener("click", async () => {
     if (listaReservoLanzar != null) {
       cuerpo.lista_reservo_id = listaReservoLanzar;
     }
+    cuerpo.incluir_otras_plantillas = incluirOtrasPlantillasConf();
     cuerpo.tratamientos = tratamientosEnvio("#tratamientosConf", baseSeleccionadaConf());
     cuerpo.limite = limiteSeleccionado;
     const res = await fetch("api/notificaciones/enviar", {

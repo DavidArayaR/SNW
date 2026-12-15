@@ -7723,7 +7723,7 @@ def _emisor_vigente(emisor: dict | None) -> bool:
 
 def _paciente_habilitado_antes_de_enviar(paciente_id: int, telefono: str,
                                           ambiente: str, tabla: str, emisor: dict | None = None,
-                                          *, programado_id: int | None = None) -> bool:
+                                          *, programado_id: int | None = None, clave_unica: str | None = None) -> bool:
     """Revalida bajas, borrados y envíos previos antes del despacho."""
     try:
         with almacenamiento.conectar_rapido(ambiente) as conn, conn.cursor() as cur:
@@ -7732,8 +7732,8 @@ def _paciente_habilitado_antes_de_enviar(paciente_id: int, telefono: str,
             params = {"paciente_id": paciente_id, "telefono_destino": normalizar_telefono(telefono),
                       "programado_id": programado_id or 0}
             if ambiente != "desarrollo" and emisor:
-                params.update(_parametros_envio_anterior(emisor))
-                cond += " AND " + _condicion_sin_envio_anterior("%(telefono_destino)s")
+                params.update(_parametros_envio_anterior(emisor, clave_unica))
+                cond += " AND " + _condicion_sin_envio_anterior("%(telefono_destino)s", clave_unica=clave_unica)
             cur.execute(f"SELECT p.telefono, p.whatsapp_opt_out FROM {tabla} p WHERE " + cond, params)
             fila = cur.fetchone()
         return bool(fila and not fila.get("whatsapp_opt_out")
@@ -7818,7 +7818,8 @@ def _procesar_job_api_concurrente(job_id: str, canal: MotorApiOficial, job=None)
             if not activo():
                 return
             if not _paciente_habilitado_antes_de_enviar(
-                    d["id"], d["telefono"], amb, tabla, emisor, programado_id=job.get("programado_id")):
+                    d["id"], d["telefono"], amb, tabla, emisor,
+                    programado_id=job.get("programado_id"), clave_unica=job.get("clave_unica")):
                 fallido(d, "Paciente no disponible: reserva, baja, envío anterior o registro modificado")
                 return
             bloqueo = _restriccion_envio_desarrollo(amb, tabla_area, d["telefono"])
@@ -8038,7 +8039,7 @@ def _procesar_job(job_id: str) -> None:
             continue
         if not _paciente_habilitado_antes_de_enviar(
                 d["id"], d["telefono"], amb, t_esp or tabla_pacientes(amb), emisor,
-                programado_id=job.get("programado_id")):
+                programado_id=job.get("programado_id"), clave_unica=job.get("clave_unica")):
             job["fallidos"] += 1
             job["errores"].append({"id": d["id"],
                                    "detalle": "Paciente no disponible: reserva, baja, envío anterior o registro modificado"})
@@ -8262,7 +8263,8 @@ def iniciar_envio(body: EnvioIn, background_tasks: BackgroundTasks,
                        + from_pacientes(amb_q, tabla=t, incluir_reservas=False))
 
         cond = []
-        params = _parametros_envio_anterior(emisor)
+        clave_unica = _clave_unica_manual(body, plantilla, amb, sesion.get("programado_id"))
+        params = _parametros_envio_anterior(emisor, clave_unica)
         params["programado_id"] = sesion.get("programado_id") or 0
         cond.append("NOT " + reservas_programadas.existe_reserva_sql(
             reservas_programadas.telefono_sql("p.telefono"), "%(programado_id)s"))
@@ -8276,7 +8278,7 @@ def iniciar_envio(body: EnvioIn, background_tasks: BackgroundTasks,
         if amb_q != "desarrollo":
             if tiene_estado:
                 cond.append("p.estado <> 'error'")
-            cond.append(_condicion_sin_envio_anterior())
+            cond.append(_condicion_sin_envio_anterior(clave_unica=clave_unica))
         if tiene_opt_out:
             cond.append("p.whatsapp_opt_out = 0")
         if columna_existe(t, "respuesta", amb_q):
@@ -8414,6 +8416,7 @@ def iniciar_envio(body: EnvioIn, background_tasks: BackgroundTasks,
             "area_id": (esp["id"] if esp else None),
             "tabla_area": t_esp,
             "plantilla": plantilla,
+            "clave_unica": clave_unica,
             "destinatarios": destinatarios,
             "rechazados": rechazados,
             "estado": "pendiente",
@@ -8492,6 +8495,7 @@ def iniciar_envio(body: EnvioIn, background_tasks: BackgroundTasks,
             "area_id": (esp["id"] if esp else None),
             "tabla_area": t_esp,
             "plantilla": plantilla,
+            "clave_unica": clave_unica,
             "destinatarios": destinatarios,
             "envio_id": envio_id,
             "programado_id": sesion.get("programado_id"),
@@ -8536,6 +8540,7 @@ def _formulario_decision_manual(token: str, confirmar: bool):
         return HTMLResponse("<html><body style='font-family:Arial; text-align:center; padding:40px;'><h2>Este envío ya fue confirmado y está en proceso</h2></body></html>")
     total = len(pend["destinatarios"])
     plantilla = _html.escape(pend["plantilla"]["nombre"])
+    aviso = "<p>Incluye pendientes que recibieron otras plantillas de esta clínica.</p>" if pend.get("clave_unica") else ""
     accion = "Confirmar envío" if confirmar else "Rechazar envío"
     comentario = "" if confirmar else '<label>Comentario opcional <textarea name="comentario" maxlength="255"></textarea></label>'
     return HTMLResponse(f"""
@@ -8543,7 +8548,7 @@ def _formulario_decision_manual(token: str, confirmar: bool):
 <body style='font-family: Segoe UI, Arial; text-align:center; padding:40px; background:#f0f2f5;'>
 <div style='background:#fff; max-width:520px; margin:40px auto; padding:32px; border-radius:14px; box-shadow:0 4px 20px rgba(0,0,0,0.1); text-align:left;'>
 <h2>{accion}</h2>
-<p><strong>{total} mensajes</strong> de la plantilla <strong>{plantilla}</strong>.</p>
+<p><strong>{total} mensajes</strong> de la plantilla <strong>{plantilla}</strong>.</p>{aviso}
 <p><a href="/login.html" target="_blank" rel="noopener noreferrer">Inicia sesión en SNW</a> con tu cuenta autorizada y vuelve a esta ventana.</p>
 <form id="decision" method="POST">
   {comentario}
@@ -8674,6 +8679,7 @@ def confirmar_envio(token: str, background_tasks: BackgroundTasks, sesion: dict 
             "area_id": pend.get("area_id"),
             "tabla_area": pend.get("tabla_area"),
             "plantilla": pend["plantilla"],
+            "clave_unica": pend.get("clave_unica"),
             "destinatarios": pend["destinatarios"],
             "envio_id": pend.get("envio_id"),
             "pausado": False,
@@ -8694,7 +8700,18 @@ def confirmar_envio(token: str, background_tasks: BackgroundTasks, sesion: dict 
 """)
 
 
-def _condicion_sin_envio_anterior(telefono_normalizado: str | None = None) -> str:
+def _clave_unica_manual(body, plantilla, ambiente, programado=False):
+    """La excepción es optativa y solo se aplica al envío manual seleccionado."""
+    if not body.incluir_otras_plantillas:
+        return None
+    clave = (plantilla or {}).get("clave")
+    if programado or ambiente != "produccion" or not clave or not clave.strip():
+        raise HTTPException(422, detail="Elige una plantilla y una base de producción para el envío manual.")
+    return clave
+
+
+def _condicion_sin_envio_anterior(telefono_normalizado: str | None = None, *,
+                                   clave_unica: str | None = None) -> str:
     """Excluye envíos previos de la misma clínica, salvo a números de prueba."""
     parametro = telefono_normalizado is not None
     if not parametro:
@@ -8705,18 +8722,22 @@ def _condicion_sin_envio_anterior(telefono_normalizado: str | None = None) -> st
     # Un valor enlazado hereda la colación del índice. Forzar otra colación
     # puede provocar un recorrido completo del historial por cada paciente.
     destino = telefono_normalizado if parametro else comparable
-    return (f"(FIND_IN_SET({comparable}, "
+    # Ante un envío sin clave identificable, conservar el bloqueo.
+    filtro_clave = ("AND (le.plantilla_clave IS NULL OR le.plantilla_clave='' "
+                    "OR le.plantilla_clave=%(clave_unica)s) " if clave_unica else "")
+    pendientes = "p.estado='pendiente' AND " if clave_unica else ""
+    return (f"{pendientes}(FIND_IN_SET({comparable}, "
             "CONVERT(%(numeros_prueba)s USING utf8mb4) COLLATE utf8mb4_unicode_ci"
             ") > 0 OR NOT EXISTS (SELECT 1 FROM log_envios le WHERE le.numero_telefono = "
             f"{destino} "
             "AND le.envio_id IS NOT NULL AND le.estado_envio='enviado' "
             "AND le.whatsapp_message_id IS NOT NULL AND COALESCE(le.estado_whatsapp,'') <> 'failed' "
-            "AND (le.centro_codigo=%(centro_envio_anterior)s OR "
+            f"{filtro_clave}AND (le.centro_codigo=%(centro_envio_anterior)s OR "
             "(le.wa_phone_id=%(phone_envio_anterior)s AND %(phone_envio_anterior)s <> ''))))")
 
 
-def _parametros_envio_anterior(emisor: dict | None) -> dict:
-    return {"centro_envio_anterior": (emisor or {}).get("codigo") or "",
+def _parametros_envio_anterior(emisor: dict | None, clave_unica=None) -> dict:
+    return {"clave_unica": clave_unica, "centro_envio_anterior": (emisor or {}).get("codigo") or "",
             "phone_envio_anterior": (emisor or {}).get("phoneNumberId") or "",
             "numeros_prueba": ",".join(sorted(
                 _numeros_prueba_editables("desarrollo") |
@@ -8725,6 +8746,7 @@ def _parametros_envio_anterior(emisor: dict | None) -> dict:
 
 
 class DestinosIn(BaseModel):
+    incluir_otras_plantillas: bool = False
     ambiente: str = "produccion"
     plantilla_id: int | None = None
     area_id: int | None = None
@@ -8750,7 +8772,7 @@ def _filtrar_tratamientos_reservo(condiciones, parametros, tratamientos, *, tabl
 
 def _contar_elegibles_tabla(t: str, amb_q: str, amb: str,
                             reservo_lista_id: int | None = None, emisor: dict | None = None,
-                            tratamientos=()) -> tuple[int, int, int]:
+                            tratamientos=(), *, clave_unica=None) -> tuple[int, int, int]:
     """(total, elegibles, reservados) de una tabla. Producción excluye errores y envíos previos;
     desarrollo permite reenviar sin importar estado, siempre entre números de prueba."""
     with conectar(amb) as conn, conn.cursor() as cur:
@@ -8775,8 +8797,8 @@ def _contar_elegibles_tabla(t: str, amb_q: str, amb: str,
             conds.insert(0, "p.lista_id=%(lista_id)s")
         parametros = {"lista_id": reservo_lista_id}
         if not es_desarrollo and emisor:
-            parametros.update(_parametros_envio_anterior(emisor))
-            conds.append(_condicion_sin_envio_anterior())
+            parametros.update(_parametros_envio_anterior(emisor, clave_unica))
+            conds.append(_condicion_sin_envio_anterior(clave_unica=clave_unica))
         _filtrar_tratamientos_reservo(conds, parametros, tratamientos, tabla=t, ambiente=amb_q)
         reserva = reservas_programadas.existe_reserva_sql(reservas_programadas.telefono_sql("p.telefono"))
         cur.execute(
@@ -8841,8 +8863,12 @@ def contar_destinatarios(body: DestinosIn, sesion: dict = Depends(exigir("mensaj
         except ValueError:
             raise HTTPException(422, detail="Fecha y hora de envío inválidas.")
     emisor_elegibilidad = resolver_centro(body.centro) if body.centro in catalogo_centros() else None
+    if body.incluir_otras_plantillas and not emisor_elegibilidad:
+        raise HTTPException(422, detail="Selecciona el centro emisor de la plantilla.")
     total, elegibles, reservados = _contar_elegibles_tabla(
-        t, amb_q, amb, lista_id, emisor_elegibilidad, body.tratamientos)
+        t, amb_q, amb, lista_id, emisor_elegibilidad, body.tratamientos,
+        clave_unica=_clave_unica_manual(body, plantilla_preview, amb,
+                                        body.prevision_programado or body.programado_para))
     libres = max(0, elegibles - reservados)
 
     costo = None
