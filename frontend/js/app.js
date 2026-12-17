@@ -3354,7 +3354,7 @@ $("#btnLanzarConf").addEventListener("click", () => {
   $("#mensajeIniciarConf").textContent =
     `¿Iniciar el envío de "${nombre}" para hasta ${dest} paciente(s)${base ? ` de ${base}` : ""} desde ${centro.nombre} (${centro.phoneNumber})?`;
   if (incluirOtrasPlantillasConf()) {
-    $("#mensajeIniciarConf").textContent += " Se incluirán pendientes que recibieron otras plantillas de esta clínica.";
+    $("#mensajeIniciarConf").textContent += " Se incluirán también pacientes en estado «Enviado» que recibieron otras plantillas de esta clínica.";
   }
   $("#modalIniciarConf").hidden = false;
 });

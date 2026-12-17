@@ -8613,7 +8613,7 @@ def _formulario_decision_manual(token: str, confirmar: bool):
         return HTMLResponse("<html><body style='font-family:Arial; text-align:center; padding:40px;'><h2>Este envío ya fue confirmado y está en proceso</h2></body></html>")
     total = len(pend["destinatarios"])
     plantilla = _html.escape(pend["plantilla"]["nombre"])
-    aviso = "<p>Incluye pendientes que recibieron otras plantillas de esta clínica.</p>" if pend.get("clave_unica") else ""
+    aviso = "<p>Incluye pacientes pendientes y enviados que no hayan recibido esta plantilla de la clínica, salvo la excepción de números de prueba.</p>" if pend.get("clave_unica") else ""
     accion = "Confirmar envío" if confirmar else "Rechazar envío"
     comentario = "" if confirmar else '<label>Comentario opcional <textarea name="comentario" maxlength="255"></textarea></label>'
     return HTMLResponse(f"""
@@ -8798,8 +8798,8 @@ def _condicion_sin_envio_anterior(telefono_normalizado: str | None = None, *,
     # Ante un envío sin clave identificable, conservar el bloqueo.
     filtro_clave = ("AND (le.plantilla_clave IS NULL OR le.plantilla_clave='' "
                     "OR le.plantilla_clave=%(clave_unica)s) " if clave_unica else "")
-    pendientes = "p.estado='pendiente' AND " if clave_unica else ""
-    return (f"{pendientes}(FIND_IN_SET({comparable}, "
+    estados = "p.estado IN ('pendiente','enviado') AND " if clave_unica else ""
+    return (f"{estados}(FIND_IN_SET({comparable}, "
             "CONVERT(%(numeros_prueba)s USING utf8mb4) COLLATE utf8mb4_unicode_ci"
             ") > 0 OR NOT EXISTS (SELECT 1 FROM log_envios le WHERE le.numero_telefono = "
             f"{destino} "
