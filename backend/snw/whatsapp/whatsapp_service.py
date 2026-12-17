@@ -1499,8 +1499,9 @@ class WhatsAppService:
                         telefono, cuerpo, mensaje.get("id"),
                         (mensaje.get("context") or {}).get("id"),
                         "BAJA" if fue_baja else "DESINTERES" if no_interes else None,
-                        es_consulta_explicita(cuerpo, clasificacion) if tipo == "text" else
-                        accion_payload == "consulta")
+                        # El texto se evalúa al identificar la cita. Un botón
+                        # de consulta solo pide el detalle, nunca es la consulta.
+                        None if tipo == "text" else accion_payload == "consulta")
                 except Exception as exc:
                     log_error("al_respuesta_reagendar", exc)
             if reagendar == "gestionado":

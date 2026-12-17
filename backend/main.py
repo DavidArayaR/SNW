@@ -3657,7 +3657,7 @@ def _registrar_respuesta_reagendar(telefono: str, texto: str, mensaje_id: str,
         declina=declina, consulta=consulta)
     if not evento:
         return None
-    if evento["accion"] == "DUPLICADO":
+    if evento["accion"] in ("DUPLICADO", "CONTACTO_YA_OFRECIDO"):
         return "gestionado"
     if evento["accion"] in ("BAJA", "DESINTERES"):
         paciente_reagendar.marcar_respuesta_reagendar(mensaje_id, None, "OMITIDO")
@@ -5587,7 +5587,29 @@ def obtener_call_center_log(sesion: dict = Depends(exigir("call_center_registro"
                 " FROM call_center_derivaciones d"
                 + (f" WHERE {filtro_area}" if filtro_area else "")
                 + " ORDER BY id DESC LIMIT 100", args or None)
-            solicitudes = cur.fetchall()
+            solicitudes = list(cur.fetchall())
+            if _es_privilegiado(sesion):
+                # Las citas no pertenecen a áreas. Leer sus interacciones sin
+                # crear una segunda derivación ni habilitar reintentos genéricos.
+                cur.execute(
+                    "SELECT -i.cita_id AS id, r.paciente_telefono_normalizado AS telefono,"
+                    " i.texto AS mensaje_original, 'Consulta de reagendamiento' AS motivos,"
+                    " CASE i.respuesta_estado WHEN 'ENVIADO' THEN 'notificado'"
+                    " WHEN 'ERROR' THEN 'error' WHEN 'OMITIDO' THEN 'finalizado'"
+                    " ELSE 'pendiente' END AS estado, r.centro_codigo,"
+                    " 'paciente_reagendar' AS base_datos, i.creado_en AS creado,"
+                    " i.respuesta_id AS aviso_id,"
+                    " (SELECT le.estado_whatsapp FROM log_envios le"
+                    " WHERE le.whatsapp_message_id=i.respuesta_id"
+                    " AND BINARY le.whatsapp_message_id=BINARY i.respuesta_id"
+                    " AND le.wa_phone_id=r.whatsapp_phone_number_id"
+                    " AND le.numero_telefono=r.paciente_telefono_normalizado"
+                    " ORDER BY le.id DESC LIMIT 1) AS estado_whatsapp"
+                    " FROM reagendar_interacciones i JOIN paciente_reagendar r ON r.id=i.cita_id"
+                    " WHERE i.accion='CONSULTA' ORDER BY i.creado_en DESC LIMIT 100")
+                solicitudes.extend(cur.fetchall())
+                solicitudes.sort(key=lambda fila: fila["creado"], reverse=True)
+                solicitudes = solicitudes[:100]
             for d in solicitudes:
                 derivaciones.append({
                     "id": d["id"], "motivos": d["motivos"].split(","),
@@ -5600,7 +5622,8 @@ def obtener_call_center_log(sesion: dict = Depends(exigir("call_center_registro"
                     "fecha": d["creado"].strftime("%d-%m-%Y %H:%M"),
                     "telefono": d["telefono"] if puede_ver_datos else _telefono_paciente_oculto(d["telefono"]),
                     "mensaje": d["mensaje_original"] if puede_ver_datos else "Consulta protegida: requiere permiso para ver datos de pacientes.",
-                    "puede_reintentar": puede_ver_datos and tiene_permiso(sesion, "call_center_reintentar")
+                    "puede_reintentar": d.get("base_datos") != "paciente_reagendar"
+                    and puede_ver_datos and tiene_permiso(sesion, "call_center_reintentar")
                     and d["estado"] == "error",
                 })
     except Exception as e:

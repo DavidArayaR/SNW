@@ -947,6 +947,30 @@ def completar_lote_si_corresponde(lote_id: int) -> None:
         conn.commit()
 
 
+def _tipo_consulta_reagendar(texto: str) -> str | None:
+    from snw.whatsapp.intenciones_call_center import (
+        patrones_bot_configurados, patrones_configurados, tipo_consulta_entrante,
+    )
+    from snw.whatsapp.whatsapp_service import es_solo_saludo_o_estado
+
+    if es_solo_saludo_o_estado(texto):
+        return None
+    catalogo = patrones_configurados(config_get("call_center_patrones_consulta", "{}"))
+    bots = patrones_bot_configurados(config_get("call_center_patrones_bot", "{}"))
+    tipo = tipo_consulta_entrante(texto, catalogo, patrones_bot=bots)
+    if tipo:
+        return tipo
+    # Mantener preguntas concretas que no coinciden con el catálogo.
+    from snw.whatsapp.intenciones_call_center import clasificar, normalizar
+    if "?" in texto or "¿" in texto:
+        c = clasificar(texto, catalogo, patrones_bot=bots)
+        if c.automatizacion == "SIN_EVIDENCIA_AUTOMATIZACION" and not (c.confirma or c.cancela):
+            if re.search(r"\b(?:atienden|atiende|horas?|cupos?|agendar|reagendar|precio|valor|pago|pagar|control)\b",
+                         normalizar(texto)):
+                return "consulta"
+    return None
+
+
 def registrar_respuesta_reagendar(telefono: str, phone_id: str, mensaje_id: str,
                                   referencia_id: str | None, texto: str,
                                   *, declina: str | None = None,
@@ -958,9 +982,6 @@ def registrar_respuesta_reagendar(telefono: str, phone_id: str, mensaje_id: str,
     """
     if not mensaje_id or not phone_id or not telefono:
         return None
-    if consulta is None:
-        from snw.whatsapp.whatsapp_service import es_consulta_explicita
-        consulta = es_consulta_explicita(texto)
     from snw.seguridad.supresion import (activar_huella_baja, bloquear_huella_baja,
                            limpiar_cerrojos_baja_inactivos, retirar_huella_baja)
     with conectar() as conn, conn.cursor() as cur:
@@ -1009,7 +1030,12 @@ def registrar_respuesta_reagendar(telefono: str, phone_id: str, mensaje_id: str,
             cur.execute(
                 "SELECT r.* FROM reagendar_flujo f JOIN paciente_reagendar r ON r.id=f.cita_id"
                 " WHERE r.paciente_telefono_normalizado=%s AND r.whatsapp_phone_number_id=%s"
-                " AND f.estado='ESPERANDO_CONSULTA'"
+                " AND f.estado='ESPERANDO_CONSULTA' AND r.estado_envio='ENVIADO'"
+                " AND NOT EXISTS (SELECT 1 FROM log_envios posterior"
+                " WHERE posterior.numero_telefono=r.paciente_telefono_normalizado"
+                " AND posterior.wa_phone_id=r.whatsapp_phone_number_id"
+                " AND posterior.envio_id IS NOT NULL AND posterior.estado_envio='enviado'"
+                " AND posterior.id>r.log_envio_id)"
                 " AND f.actualizado_en >= DATE_SUB(UTC_TIMESTAMP(), INTERVAL 24 HOUR)"
                 " ORDER BY f.actualizado_en DESC LIMIT 1",
                 (telefono, phone_id))
@@ -1048,22 +1074,36 @@ def registrar_respuesta_reagendar(telefono: str, phone_id: str, mensaje_id: str,
         cur.execute("SELECT 1 FROM reagendar_interacciones WHERE mensaje_id=%s", (mensaje_id[:255],))
         if cur.fetchone():
             return {"accion": "DUPLICADO"}
-        cur.execute("SELECT estado FROM reagendar_flujo WHERE cita_id=%s FOR UPDATE", (cita["id"],))
+        acepta = es_aceptacion_reagendar(texto)
+        tipo = None
+        if not declina and not acepta:
+            if consulta is None:
+                tipo = _tipo_consulta_reagendar(texto)
+            elif consulta:
+                tipo = "aclarar"
+        cur.execute("SELECT f.estado, i.accion AS anterior FROM reagendar_flujo f"
+                    " LEFT JOIN reagendar_interacciones i ON i.mensaje_id=f.ultimo_mensaje_id"
+                    " AND i.cita_id=f.cita_id WHERE f.cita_id=%s FOR UPDATE", (cita["id"],))
         flujo = cur.fetchone() or {}
+        previo = flujo.get("estado")
         if declina:
             accion, estado = declina, "FINALIZADO"
-        elif flujo.get("estado") in ("CONTACTO_OFRECIDO", "FINALIZADO"):
+        elif previo == "FINALIZADO":
             return None
-        elif es_aceptacion_reagendar(texto):
+        elif previo == "CONTACTO_OFRECIDO" and not (tipo and flujo.get("anterior") == "REAGENDAR"):
+            # Una consulta posterior al botón de reagendar es distinta de la
+            # aceptación. No repetir la derivación de una consulta ya atendida.
+            if tipo:
+                return {"accion": "CONTACTO_YA_OFRECIDO"}
+            return None
+        elif acepta:
             accion, estado = "REAGENDAR", "CONTACTO_OFRECIDO"
-        elif not consulta:
-            accion, estado = "RESPUESTA", flujo.get("estado") or "SIN_ACCION"
-        elif flujo.get("estado") == "ESPERANDO_CONSULTA":
+        elif tipo == "consulta":
             accion, estado = "CONSULTA", "CONTACTO_OFRECIDO"
-        elif ("?" in texto or "¿" in texto) and len(texto.strip()) >= 15:
-            accion, estado = "CONSULTA", "CONTACTO_OFRECIDO"
-        else:
+        elif tipo == "aclarar" and previo != "ESPERANDO_CONSULTA":
             accion, estado = "SOLICITAR_CONSULTA", "ESPERANDO_CONSULTA"
+        else:
+            accion, estado = "RESPUESTA", previo or "SIN_ACCION"
         preparado = (mensaje_preparado_reagendar(cita) if accion == "REAGENDAR" else
                      mensaje_preparado_consulta(texto, cita.get("centro_codigo")) if accion == "CONSULTA" else None)
         cur.execute(
