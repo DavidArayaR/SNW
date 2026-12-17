@@ -1038,11 +1038,6 @@ window.snwConCooldown($("#btnActualizar"), async () => {
   await cargar(true);
 });
 
-const modalSincronizarPacientes = $("#modalSincronizarPacientes");
-const otrasBasesSincronizar = $("#otrasBasesSincronizarPacientes");
-const confirmarSincronizar = $("#confirmarSincronizarPacientes");
-const cancelarSincronizar = $("#cancelarSincronizarPacientes");
-const estadoSincronizar = $("#estadoSincronizarPacientes");
 const btnHistorialSincronizaciones = $("#btnHistorialSincronizaciones");
 const modalHistorialSincronizaciones = $("#modalHistorialSincronizaciones");
 const anteriorSincronizaciones = $("#anteriorHistorialSincronizaciones");
@@ -1116,64 +1111,31 @@ if (btnHistorialSincronizaciones && window.snwEsPrivilegiado) {
   siguienteSincronizaciones.addEventListener("click", () => cargarHistorialSincronizaciones(paginaSincronizaciones + 1));
 }
 
-btnSincronizarPacientes?.addEventListener("click", () => {
-  const actual = selBasePac.selectedOptions[0];
-  if (!actual || !actual.value || actual.value === "dev") return;
-  $("#baseSincronizarPacientes").textContent = `Base abierta: ${actual.textContent}`;
-  const opciones = [...selBasePac.options].filter(({ value, disabled }) =>
-    value && !disabled && value !== actual.value && value !== "dev");
-  otrasBasesSincronizar.replaceChildren(...opciones.map((opcion) => {
-    const label = document.createElement("label");
-    const check = document.createElement("input");
-    check.type = "checkbox";
-    check.value = opcion.value;
-    label.append(check, document.createTextNode(opcion.textContent));
-    return label;
-  }));
-  if (!opciones.length) otrasBasesSincronizar.textContent = "No hay otras bases disponibles.";
-  estadoSincronizar.hidden = true;
-  confirmarSincronizar.disabled = true;
-  modalSincronizarPacientes.showModal();
-});
-otrasBasesSincronizar?.addEventListener("change", () => {
-  confirmarSincronizar.disabled = !otrasBasesSincronizar.querySelector("input:checked");
-});
-cancelarSincronizar?.addEventListener("click", () => modalSincronizarPacientes.close());
-modalSincronizarPacientes?.addEventListener("cancel", (evento) => {
-  if (cancelarSincronizar.disabled) evento.preventDefault();
-});
-$("#formSincronizarPacientes")?.addEventListener("submit", async (evento) => {
-  evento.preventDefault();
-  if (confirmarSincronizar.disabled) return;
-  const checks = [...otrasBasesSincronizar.querySelectorAll("input")];
-  const bases = [selBasePac.value, ...checks.filter((check) => check.checked).map((check) => check.value)];
-  confirmarSincronizar.disabled = true;
-  cancelarSincronizar.disabled = true;
-  checks.forEach((check) => { check.disabled = true; });
-  estadoSincronizar.textContent = "Sincronizando pacientes…";
-  estadoSincronizar.hidden = false;
+btnSincronizarPacientes?.addEventListener("click", async () => {
+  const base = selBasePac.value;
+  if (!base || base === "dev" || btnSincronizarPacientes.disabled) return;
+  const contenido = btnSincronizarPacientes.innerHTML;
+  btnSincronizarPacientes.disabled = true;
+  btnSincronizarPacientes.textContent = "Sincronizando…";
   try {
     const respuesta = await fetch("api/pacientes/sincronizar", {
       method: "POST",
       headers: authHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify({ bases }),
+      body: JSON.stringify({ base }),
     });
     if (respuesta.status === 401) { window.snwSesionExpirada(); return; }
     const datos = await respuesta.json().catch(() => ({}));
     if (!respuesta.ok) throw new Error(typeof datos.detail === "string" ? datos.detail : "No se pudo sincronizar.");
-    modalSincronizarPacientes.close();
     const cantidad = Number(datos.actualizados) || 0;
-    toast(cantidad ? `Fichas actualizadas a «Enviado»: ${cantidad.toLocaleString("es-CL")}.`
-      : "No había fichas pendientes por actualizar.");
+    toast(`${datos.clinica} · ${datos.bases} bases sincronizadas · ${cantidad.toLocaleString("es-CL")} fichas actualizadas`);
     resumenPacientes = null;
     consultaPacientesAnterior = null;
-    await cargar();
+    if (selBasePac.value) await cargar();
   } catch (error) {
-    estadoSincronizar.textContent = error.message || "No se pudo sincronizar.";
+    toast(error.message || "No se pudo sincronizar.", "error");
   } finally {
-    checks.forEach((check) => { check.disabled = false; });
-    cancelarSincronizar.disabled = false;
-    confirmarSincronizar.disabled = !checks.some((check) => check.checked);
+    btnSincronizarPacientes.innerHTML = contenido;
+    btnSincronizarPacientes.disabled = false;
   }
 });
 

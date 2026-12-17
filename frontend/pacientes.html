@@ -51,7 +51,7 @@
                 <i class="fa-solid fa-sliders"></i> <span>Ocultar filtros</span>
               </button>
               <button id="btnActualizar" class="btn btn--ghost" type="button">Actualizar</button>
-              <button id="btnSincronizarPacientes" class="btn btn--ghost" type="button" hidden>
+              <button id="btnSincronizarPacientes" title="Sincronizar los estados de envío de todas las bases de esta clínica" class="btn btn--ghost" type="button" hidden>
                 <i class="fa-solid fa-rotate" aria-hidden="true"></i> Sincronizar pacientes
               </button>
               <button id="btnHistorialSincronizaciones" class="btn btn--ghost" type="button" hidden>
@@ -415,23 +415,6 @@
     </div>
   </div>
 
-  <dialog id="modalSincronizarPacientes" class="modal__card pacientes-sincronizar" aria-labelledby="tituloSincronizarPacientes">
-    <form id="formSincronizarPacientes">
-      <h3 id="tituloSincronizarPacientes">Sincronizar pacientes</h3>
-      <p>Las fichas pendientes pasarán a «Enviado» si el mismo teléfono figura como enviado en alguna de las bases seleccionadas.</p>
-      <p id="baseSincronizarPacientes"></p>
-      <fieldset class="pacientes-sincronizar__bases">
-        <legend>Otras bases de producción</legend>
-        <div id="otrasBasesSincronizarPacientes"></div>
-      </fieldset>
-      <p id="estadoSincronizarPacientes" role="status" hidden></p>
-      <div class="modal__actions">
-        <button id="cancelarSincronizarPacientes" class="btn btn--ghost" type="button">Cancelar</button>
-        <button id="confirmarSincronizarPacientes" class="btn btn--primary" type="submit" disabled>Sincronizar</button>
-      </div>
-    </form>
-  </dialog>
-
   <dialog id="modalHistorialSincronizaciones" class="modal__card pacientes-sincronizar pacientes-sincronizar--historial" aria-labelledby="tituloHistorialSincronizaciones">
     <h3 id="tituloHistorialSincronizaciones">Historial de sincronizaciones</h3>
     <p id="avisoHistorialSincronizaciones" role="status"></p>
@@ -471,7 +454,7 @@
   <script src="js/layout.js?v=reservo-nav2"></script>
   <script src="js/pass-toggle.js"></script>
   <script src="js/csv-chunks.js?v=csv-codificacion1"></script>
-  <script src="js/pacientes.js?v=pausa-sincronizacion1"></script>
+  <script src="js/pacientes.js?v=sincronizar-clinica1"></script>
   <script src="js/reagendar.js?v=motivo-error-meta1"></script>
   <script src="js/pacientes-tabs.js?v=aplazar-flotante1"></script>
   <script>

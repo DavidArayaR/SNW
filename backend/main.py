@@ -2093,15 +2093,17 @@ class EstadoPacientesBulkIn(BaseModel):
 
 
 class SincronizarPacientesIn(BaseModel):
-    bases: list[str] = Field(min_length=2)
+    base: str = Field(pattern=r"^(?:prod|(?:esp|reservo):[1-9][0-9]{0,9})$")
 
 
 def sincronizar_pacientes(body: SincronizarPacientesIn, sesion: dict = Depends(solo_admin)):
-    """Sincroniza estados de envío entre bases de producción elegidas."""
-    claves = set(body.bases)
-    if len(claves) < 2:
-        raise HTTPException(422, detail="Selecciona al menos dos bases distintas.")
-    bases = {}
+    """Sincroniza todas las bases compatibles de la clínica de la base abierta."""
+    tipo, _, identificador = body.base.partition(":")
+    if tipo == "reservo":
+        origen = (reservo_pacientes.TABLA_LISTA_RESERVO, int(identificador))
+    else:
+        tabla, _ = _resolver_tabla_pacientes(sesion, "produccion", int(identificador) if identificador else None)
+        origen = (tabla, None)
     with conectar("produccion") as conn, conn.cursor() as cur, sincronizar_estados.bloquear(cur) as tomado:
         if not tomado:
             raise HTTPException(409, detail="Ya hay una sincronización en curso. Inténtalo cuando termine.")
@@ -2111,40 +2113,19 @@ def sincronizar_pacientes(body: SincronizarPacientesIn, sesion: dict = Depends(s
                 429, detail=f"Espera {espera} s antes de iniciar otra sincronización.",
                 headers={"Retry-After": str(espera)},
             )
-        for clave in sorted(claves):
-            if clave == "prod":
-                tabla, lista_id = tabla_pacientes("produccion"), None
-                nombre = tabla
-            else:
-                tipo, _, identificador = clave.partition(":")
-                if tipo not in ("esp", "reservo") or not re.fullmatch(r"[1-9][0-9]{0,9}", identificador):
-                    raise HTTPException(422, detail="Selecciona bases de producción válidas.")
-                base_id = int(identificador)
-                if tipo == "esp":
-                    tabla, area = _resolver_tabla_pacientes(sesion, "produccion", base_id)
-                    nombre = area.get("nombre_visible") or tabla
-                    lista_id = None
-                else:
-                    cur.execute("SELECT nombre FROM reservo_bases_contacto WHERE id=%s AND area_id IS NULL",
-                                (base_id,))
-                    lista = cur.fetchone()
-                    if not lista:
-                        raise HTTPException(404, detail="Una base de Reservo ya no está en el selector. Actualiza la lista.")
-                    tabla, lista_id = reservo_pacientes.TABLA_LISTA_RESERVO, base_id
-                    nombre = lista["nombre"]
-            if tabla == tabla_pacientes("desarrollo") or not columna_existe(tabla, "estado", "produccion"):
-                raise HTTPException(422, detail="Una base seleccionada no admite sincronización de estados.")
-            bases[(tabla, lista_id)] = nombre
+        clinica, bases = sincronizar_estados.grupo_de_base(cur, origen)
+        if not clinica:
+            raise HTTPException(422, detail="No se pudo identificar la clínica de esta base. Revisa su asignación.")
         if len(bases) < 2:
-            raise HTTPException(422, detail="Selecciona al menos dos bases distintas.")
+            raise HTTPException(422, detail="No hay otras bases compatibles de esta clínica para sincronizar.")
         cambios = sincronizar_estados.propagar_enviados(cur, sorted(bases))
-        detalle = [{"nombre": bases[base], **resultado} for base, resultado in cambios.items()]
+        detalle = [{"nombre": bases[base], "clinica": clinica, **resultado} for base, resultado in cambios.items()]
         sincronizar_estados.registrar_historial(cur, detalle)
         conn.commit()
     actualizados = sum(base["actualizados"] for base in detalle)
     auditoria_registrar(sesion.get("usuario", ""), "pacientes_sincronizados", "pacientes",
-                        f"{len(bases)} bases seleccionadas; {actualizados} fichas actualizadas")
-    return {"actualizados": actualizados}
+                        f"{clinica}: {len(bases)} bases; {actualizados} fichas actualizadas")
+    return {"actualizados": actualizados, "clinica": clinica, "bases": len(bases)}
 
 
 def historial_sincronizaciones_pacientes(pagina: int = Query(1, ge=1),

@@ -138,7 +138,7 @@ def _clinica_base(codigo: str | None, nombre: str, tabla: str) -> str | None:
     return codigos.pop() if len(codigos) == 1 else None
 
 
-def _bases_por_clinica(cur) -> dict:
+def _bases_por_clinica(cur, *, manual=False) -> dict:
     cur.execute(
         "SELECT TABLE_NAME AS tabla FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()"
         " AND COLUMN_NAME IN ('telefono', 'estado') GROUP BY TABLE_NAME HAVING COUNT(*)=2"
@@ -155,21 +155,44 @@ def _bases_por_clinica(cur) -> dict:
         cur.execute("SELECT id, area_id, nombre, clinica_codigo FROM reservo_bases_contacto ORDER BY id")
         listas = cur.fetchall()
     por_area = {fila["area_id"]: fila["clinica_codigo"] for fila in listas if fila["area_id"] is not None}
+    asignadas = {}
+    if manual:
+        cur.execute("SELECT base_id,tabla,clinica_codigo FROM recuperacion_clinicas_bases")
+        asignadas = {(fila["base_id"], fila["tabla"]): fila["clinica_codigo"] for fila in cur.fetchall()}
+        if "pacientes_prod" in disponibles:
+            areas = [*areas, {"id": -1, "nombre_visible": "Producción", "nombre_tabla_base": "pacientes_prod"}]
+
+    def resolver(codigo, nombre, tabla):
+        if manual and codigo and codigo.strip():
+            # Las clínicas nuevas también se pueden identificar por código explícito.
+            codigo = codigo.strip().upper()
+            return _CLINICAS.get(codigo, codigo)
+        return _clinica_base(codigo, nombre, tabla)
+
     grupos = {}
     for area in areas:
         tabla = area["nombre_tabla_base"]
         if tabla not in disponibles or not tabla_valida(tabla) or tabla == "pacientes_dev":
             continue
         nombre = area["nombre_visible"] or tabla
-        clinica = _clinica_base(por_area.get(area["id"]), nombre, tabla)
+        codigo = por_area.get(area["id"]) or asignadas.get((area["id"], tabla))
+        clinica = resolver(codigo, nombre, tabla)
         if clinica:
             grupos.setdefault(clinica, {})[(tabla, None)] = nombre
     if "reservo_lista_pacientes" in disponibles:
         for lista in listas:
-            clinica = _clinica_base(lista["clinica_codigo"], lista["nombre"], "")
+            clinica = resolver(lista["clinica_codigo"], lista["nombre"], "")
             if lista["area_id"] is None and clinica:
                 grupos.setdefault(clinica, {})[("reservo_lista_pacientes", lista["id"])] = lista["nombre"]
     return grupos
+
+
+def grupo_de_base(cur, origen):
+    """Resuelve las bases en el servidor sin aceptar destinos del navegador."""
+    for clinica, bases in _bases_por_clinica(cur, manual=True).items():
+        if origen in bases:
+            return clinica, bases
+    return None, {}
 
 
 def _hubo_envios_de_campana(cur, fecha: dt.date) -> bool:
