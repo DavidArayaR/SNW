@@ -7816,6 +7816,12 @@ def _paciente_habilitado_antes_de_enviar(paciente_id: int, telefono: str,
         return False
 
 
+def _trabajadores_envio(mps: int) -> int:
+    # Solapar hasta dos segundos de latencia sin superar la concurrencia
+    # configurada. Conservar el modo secuencial de un mensaje por segundo.
+    return 1 if mps <= 1 else min(MAX_SOLICITUDES_SIMULTANEAS_POR_NUMERO, 2 * mps)
+
+
 def _procesar_job_api_concurrente(job_id: str, canal: MotorApiOficial, job=None) -> None:
     """Despacha una campaña por lotes acotados, sin perder resultados en vuelo.
 
@@ -7836,7 +7842,7 @@ def _procesar_job_api_concurrente(job_id: str, canal: MotorApiOficial, job=None)
     destinatarios = iter(job["destinatarios"])
     try:
         reglas = politica_despacho(emisor["phoneNumberId"])
-        trabajadores = min(MAX_SOLICITUDES_SIMULTANEAS_POR_NUMERO, max(1, int(reglas["mps"])))
+        trabajadores = _trabajadores_envio(int(reglas["mps"]))
     except Exception as exc:
         log_error(f"procesar_job {job_id}: política de despacho", exc)
         job["estado"] = "error"

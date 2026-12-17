@@ -1,4 +1,5 @@
 """Prueba aislada de cola y despacho. Uso: python backend/prueba_rendimiento.py D:/XAMPP/mysql/bin"""
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
 import secrets
@@ -81,6 +82,34 @@ def probar_freno():
         reloj.return_value = 8
         assert freno.espera() == 0 and freno.espera() == 0
         registro.assert_called_once()
+
+
+def probar_ritmo_masivo():
+    """Meta lenta simulada. La reserva por emisor sí pasa por MariaDB."""
+    from main import _trabajadores_envio
+    from snw.whatsapp import wa_dispatch_limit as limite, whatsapp_service as wa
+    inicios = []
+    reglas = dict(mps=2, mps_inicial=2, pair_seconds=6)
+
+    def peticion(*args, **kwargs):
+        inicios.append(time.monotonic())
+        time.sleep(1.15)
+        return SimpleNamespace(status_code=200)
+
+    def enviar(i):
+        api = wa.WhatsAppApiClient("ficticio", "ritmo", SimpleNamespace(request=peticion))
+        api._peticion_masiva("POST", "simulado", {"to": f"569{i:08d}"}, None)
+
+    with (patch.object(limite, "politica", return_value=reglas),
+          patch.object(wa, "politica_despacho", return_value=reglas),
+          patch.object(wa, "reservar_despacho", wraps=limite.reservar) as reservas):
+        with ThreadPoolExecutor(max_workers=_trabajadores_envio(reglas["mps"])) as pool:
+            list(pool.map(enviar, range(12)))
+    assert len(inicios) == 12
+    assert all(b - a >= 1 for a, b in zip(inicios, inicios[2:])), inicios
+    ritmo = (len(inicios) - 1) / (inicios[-1] - inicios[0])
+    print(f"Ritmo con 1,15 s de latencia: {ritmo:.3f}/s, {reservas.call_count} intentos de reserva para 12 salidas")
+    assert 1.8 <= ritmo <= 2.001, ritmo
 
 
 def probar(conectar):
@@ -203,6 +232,7 @@ def probar(conectar):
         assert _reservar_una_vez("demo", "c", reglas) > 0
         assert _reservar_una_vez("demo", "b", reglas, True) == 0
         assert _reservar_una_vez("demo", "b", reglas, True) > 4
+        probar_ritmo_masivo()
         from snw.whatsapp.whatsapp_service import WhatsAppService
         cur.execute("ALTER TABLE log_envios ADD id BIGINT AUTO_INCREMENT PRIMARY KEY, ADD entregado_en DATETIME")
         cur.execute("ALTER TABLE envios ADD tabla_pacientes TEXT, ADD base_datos TEXT")

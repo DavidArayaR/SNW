@@ -47,7 +47,7 @@ from snw.pacientes.telefono import normalizar_telefono
 from snw.whatsapp.wa_rate_limit import (
     gobernador, es_error_throttle, clasificar_error, reintentos_throttle, TOPE_ESPERA_S,
 )
-from snw.whatsapp.wa_dispatch_limit import reservar as reservar_despacho, bloquear as bloquear_despacho
+from snw.whatsapp.wa_dispatch_limit import reservar as reservar_despacho, bloquear as bloquear_despacho, turnos_masivos
 from snw.whatsapp.wa_dispatch_limit import aplazar_pareja, politica as politica_despacho, registrar_aceptado
 
 # Versión de la Graph API de Meta. Configurable en la tabla `configuracion`
@@ -458,6 +458,43 @@ class WhatsAppApiClient:
             "Content-Type": "application/json",
         }
 
+    def _esperar_hasta(self, fin: float) -> None:
+        while True:
+            self._comprobar_envio()
+            restante = fin - time.monotonic()
+            if restante <= 0:
+                return
+            time.sleep(min(restante, .2))
+
+    def _peticion_masiva(self, metodo, url, cuerpo, params):
+        """Coordina el inicio de cada petición sin esperar la respuesta de la anterior."""
+        turnos = turnos_masivos(self.phone_number_id)
+        destino = cuerpo["to"]
+        headers = self._headers()
+        while True:
+            with turnos.turno(self._comprobar_envio):
+                intervalo = 1 / politica_despacho(self.phone_number_id)["mps"]
+                salida = turnos.ultima_salida + intervalo
+                # Adelantar solo el trabajo de reserva, nunca el inicio de HTTP.
+                self._esperar_hasta(salida - min(turnos.duracion_reserva, intervalo / 2))
+                preparacion = time.monotonic()
+                if esta_bloqueado_para_envio(destino):
+                    raise ErrorWhatsApp(0, "permanent", "Paciente excluido por su preferencia de contacto")
+                inicio = time.monotonic()
+                espera = reservar_despacho(self.phone_number_id, destino)
+                if espera <= 0:
+                    turnos.duracion_reserva = time.monotonic() - preparacion
+                    self._esperar_hasta(salida)
+                    turnos.ultima_salida = time.monotonic()
+                    break
+            # Ceder el puesto si hay bloqueo de la pareja o prioridad de servicio.
+            # El vencimiento es absoluto: no sumar toda la latencia de la BD.
+            self._esperar_hasta(inicio + min(espera, 1.0))
+        with medir("meta") as metrica:
+            resp = self.cliente_compartido.request(metodo, url, json=cuerpo, params=params, headers=headers)
+            metrica["http"] = resp.status_code
+            return resp
+
     async def _peticion(self, metodo: str, url: str, *, json: dict | None = None,
                         params: dict | None = None, throughput: bool = False) -> dict:
         """Hace una llamada a la Graph API respetando los límites de Meta.
@@ -480,7 +517,8 @@ class WhatsAppApiClient:
                 espera = gobernador.pausa_antes_de_enviar()
                 if espera > 0:
                     await self._esperar(min(espera, TOPE_ESPERA_S))
-                if throughput:
+                masivo = throughput and self.cliente_compartido is not None
+                if throughput and not masivo:
                     while True:
                         self._comprobar_envio()
                         turno = await asyncio.to_thread(
@@ -490,15 +528,18 @@ class WhatsAppApiClient:
                             break
                         await self._esperar(min(turno, 1.0))
                     self._comprobar_envio()
-                with medir("meta") as metrica:
-                    if self.cliente_compartido is not None:
-                        resp = await asyncio.to_thread(
-                            cliente.request, metodo, url, json=json, params=params,
-                            headers=self._headers())
-                    else:
-                        resp = await cliente.request(metodo, url, json=json, params=params,
-                                                     headers=self._headers())
-                    metrica["http"] = resp.status_code
+                if masivo:
+                    resp = await asyncio.to_thread(self._peticion_masiva, metodo, url, json, params)
+                else:
+                    with medir("meta") as metrica:
+                        if self.cliente_compartido is not None:
+                            resp = await asyncio.to_thread(
+                                cliente.request, metodo, url, json=json, params=params,
+                                headers=self._headers())
+                        else:
+                            resp = await cliente.request(metodo, url, json=json, params=params,
+                                                         headers=self._headers())
+                        metrica["http"] = resp.status_code
                 gobernador.registrar_respuesta(resp.headers)
                 if resp.status_code in (200, 201):
                     if throughput:
@@ -1253,7 +1294,9 @@ class WhatsAppService:
         else:
             payload_, _ = self.construir_payload_texto(telefono, mensaje)
 
-        if esta_bloqueado_para_envio(telefono, permitir_aviso_baja=permitir_aviso_baja):
+        # En campañas, la segunda comprobación se hace al llegar al turno de salida.
+        if getattr(self, "_cliente_lote", None) is None and esta_bloqueado_para_envio(
+                telefono, permitir_aviso_baja=permitir_aviso_baja):
             return False, None, "Paciente excluido por su preferencia de contacto", "failed"
         try:
             data = await self.cliente.enviar(payload_)

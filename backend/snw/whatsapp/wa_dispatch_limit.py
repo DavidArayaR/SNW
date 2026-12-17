@@ -10,6 +10,8 @@ import random
 import re
 import threading
 import time
+from collections import deque
+from contextlib import contextmanager
 from datetime import datetime
 
 import pymysql
@@ -99,6 +101,46 @@ def huella_pareja(phone_id: str, destinatario: str) -> str:
     from snw.seguridad.supresion import huella_telefono
     huella_paciente = huella_telefono("+" + digitos)
     return hashlib.sha256(f"{phone_id}:{huella_paciente}".encode()).hexdigest()
+
+
+class TurnosMasivos:
+    """Una cola local por emisor. MySQL sigue arbitrando entre procesos."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._esperando = deque()
+        self.ultima_salida = 0.0
+        self.duracion_reserva = 0.0
+
+    @contextmanager
+    def turno(self, comprobar):
+        # Solo el primero consulta MySQL. Nadie retiene la cola durante HTTP.
+        listo = threading.Event()
+        with self._lock:
+            self._esperando.append(listo)
+            if len(self._esperando) == 1:
+                listo.set()
+        try:
+            while not listo.wait(.2):
+                comprobar()
+            comprobar()
+            yield
+        finally:
+            with self._lock:
+                self._esperando.remove(listo)
+                if self._esperando:
+                    self._esperando[0].set()
+
+
+_turnos_lock = threading.Lock()
+_turnos_masivos: dict[str, TurnosMasivos] = {}
+
+
+def turnos_masivos(phone_id: str) -> TurnosMasivos:
+    with _turnos_lock:
+        if phone_id not in _turnos_masivos:
+            _turnos_masivos[phone_id] = TurnosMasivos()
+        return _turnos_masivos[phone_id]
 
 
 def reservar(phone_id: str, destinatario: str, *, cfg: dict | None = None, servicio=False) -> float:
