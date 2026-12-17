@@ -43,6 +43,7 @@ from snw.seguridad.supresion import (activar_huella_baja, bloquear_huella_baja,
                       solicitar_eliminacion, oferta_eliminacion_enviada,
                       eliminacion_simulada_activa)
 from snw.pacientes import servicio_areas
+from snw.pacientes.telefono import normalizar_telefono
 from snw.whatsapp.wa_rate_limit import (
     gobernador, es_error_throttle, clasificar_error, reintentos_throttle, TOPE_ESPERA_S,
 )
@@ -322,25 +323,38 @@ def _hoy_es() -> str:
 
 
 def _normalizar_telefono(crudo: str) -> str | None:
-    limpio = re.sub(r"[^\d+]", "", (crudo or "").strip())
-    digitos = re.sub(r"\D", "", limpio)
-    if limpio.startswith("+"):
-        if len(digitos) == 11 and digitos.startswith("569"):
-            return "+" + digitos
-        if len(digitos) == 10 and digitos.startswith("56"):
-            return "+569" + digitos[2:]
-        if len(digitos) == 9 and digitos.startswith("9"):
-            return "+56" + digitos
+    return normalizar_telefono(crudo or "")
+
+
+def _telefono_remitente(valor) -> str | None:
+    """Solo direcciones telefónicas, nunca extraer dígitos de un ID opaco."""
+    if not isinstance(valor, (str, int)):
         return None
-    if len(digitos) == 11 and digitos.startswith("569"):
-        return "+" + digitos
-    if len(digitos) == 10 and digitos.startswith("56"):
-        return "+569" + digitos[2:]
-    if len(digitos) == 9 and digitos.startswith("9"):
-        return "+56" + digitos
-    if len(digitos) == 8 and digitos.startswith("9"):
-        return "+569" + digitos
-    return None
+    texto = str(valor).strip()
+    if not re.fullmatch(r"\+?[0-9 ().-]+", texto):
+        return None
+    digitos = re.sub(r"[^0-9]", "", texto)
+    if texto.startswith("+") and not digitos.startswith("56"):
+        return None
+    if re.fullmatch(r"00569[0-9]{8}", digitos):
+        texto = "+" + digitos[2:]
+    elif re.fullmatch(r"09[0-9]{8}", digitos):
+        texto = digitos[1:]
+    return normalizar_telefono(texto)
+
+
+def _contenido_entrante(mensaje: dict) -> tuple[str, str]:
+    tipo = mensaje.get("type")
+    if tipo == "text":
+        return (mensaje.get("text") or {}).get("body") or "", ""
+    if tipo == "button":
+        boton = mensaje.get("button") or {}
+        return boton.get("text") or "", boton.get("payload") or ""
+    if tipo == "interactive":
+        inter = mensaje.get("interactive") or {}
+        opcion = inter.get("button_reply") or inter.get("list_reply") or {}
+        return opcion.get("title") or "", opcion.get("id") or opcion.get("description") or ""
+    return "", ""
 
 
 # Compara teléfonos ignorando el '+' inicial y los espacios (Meta manda el
@@ -1344,10 +1358,45 @@ class WhatsAppService:
         El borrado real por ELIMINAR solo se acepta tras el aviso de sus
         consecuencias; los números de prueba simulan la baja."""
         acciones = []
-        # Meta manda el wa_id sin '+' (ej. "56993921740"); lo normalizamos.
-        crudo = ((valor.get("contacts") or [{}])[0].get("wa_id")
-                 or (valor.get("messages") or [{}])[0].get("from", ""))
-        telefono = _normalizar_telefono(crudo) or crudo
+        grupos = {}
+        contactos = valor.get("contacts") or []
+        contacto = (contactos[0].get("wa_id") if len(contactos) == 1
+                    and isinstance(contactos[0], dict) else None)
+        mensajes = [m for m in valor.get("messages") or [] if isinstance(m, dict)]
+        # Un contacto del lote no necesariamente pertenece a todos los mensajes.
+        # Si faltan remitentes, usar el contacto solo en un lote inequívoco.
+        unico = _telefono_remitente(contacto)
+        if unico and any(m.get("from") not in (None, "") and _telefono_remitente(m["from"]) != unico
+                         for m in mensajes):
+            unico = None
+        for mensaje in mensajes:
+            origen = mensaje.get("from")
+            telefono = _telefono_remitente(origen) if origen not in (None, "") else unico
+            if not telefono:
+                texto, extra = _contenido_entrante(mensaje)
+                eliminar = es_solicitud_eliminar(texto) or es_solicitud_eliminar(extra)
+                baja = (extra in (ACCIONES_BOTON_TEMPLATE["baja"], BOTON_ID_BAJA_INSULTO)
+                        or self._es_baja(texto) or self._es_baja(extra))
+                centro = (EMISOR_WEBHOOK.get() or {}).get("codigo") or "desconocido"
+                motivo = ("remitente inválido o fuera del formato móvil chileno" if origen else
+                          "falta el remitente y no hay un contacto único válido")
+                if eliminar or baja:
+                    solicitud = "ELIMINAR" if eliminar else "baja"
+                    log_error(f"webhook (centro={centro}): {solicitud} sin registrar. {motivo}. "
+                              "Revisar el remitente en la conversación original. No se envió respuesta.",
+                              tipo_archivo="Supresion_sin_remitente" if eliminar else "Baja_sin_remitente")
+                else:
+                    print(f"[INFO] webhook (centro={centro}): mensaje omitido por {motivo}.", flush=True)
+                acciones.append("eliminacion_sin_remitente" if eliminar else
+                                "baja_sin_remitente" if baja else "remitente_invalido")
+                continue
+            grupos.setdefault(telefono, []).append(mensaje)
+        for telefono, mensajes_paciente in grupos.items():
+            acciones.extend(self._procesar_mensajes_paciente(telefono, mensajes_paciente))
+        return acciones
+
+    def _procesar_mensajes_paciente(self, telefono: str, mensajes: list[dict]) -> list[str]:
+        acciones = []
         exento = es_exento(telefono)
         numero_prueba = es_numero_prueba(telefono)
         if esta_suprimido(telefono):
@@ -1368,21 +1417,9 @@ class WhatsAppService:
             hubo_baja = registrada or hubo_baja
             acciones.append(accion if registrada else "baja_error")
 
-        for mensaje in valor.get("messages", []):
+        for mensaje in mensajes:
             tipo = mensaje.get("type", "")
-            texto = ""
-            extra = ""  # payload de botón, etc. (también se revisa para baja)
-            if tipo == "text":
-                texto = (mensaje.get("text") or {}).get("body", "")
-            elif tipo == "button":
-                b = mensaje.get("button") or {}
-                texto = b.get("text", "")
-                extra = b.get("payload", "")
-            elif tipo == "interactive":
-                inter = mensaje.get("interactive", {})
-                br = inter.get("button_reply") or inter.get("list_reply") or {}
-                texto = br.get("title", "")
-                extra = br.get("id", "") or br.get("description", "")
+            texto, extra = _contenido_entrante(mensaje)
             if not texto and not extra:
                 # El audio conserva su referencia para transcripción manual;
                 # el archivo no se descarga durante el webhook.
