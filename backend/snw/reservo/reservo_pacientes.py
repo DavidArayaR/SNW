@@ -204,6 +204,10 @@ def preparar_cache_citas(codigo: str, desde: dt.date, hasta: dt.date, token: str
                     (codigo, desde, hasta))
         if cur.fetchone():
             return False
+        # Una descarga cancelada nunca debe parecer completa por el número de páginas anterior.
+        cur.execute("DELETE FROM reservo_tratamientos_cache WHERE clinica_codigo=%s"
+                    " AND fecha_desde=%s AND fecha_hasta=%s AND token_hash=%s",
+                    (codigo, desde, hasta, _huella_token(token)))
         cur.execute("DELETE FROM reservo_citas_cache WHERE expira_en<=UTC_TIMESTAMP()")
         cur.execute("DELETE FROM reservo_citas_cache WHERE clinica_codigo=%s"
                     " AND fecha_desde=%s AND fecha_hasta=%s AND token_hash=%s",
@@ -1014,12 +1018,84 @@ def paginar_sincronizaciones(pagina: int, limite: int) -> dict:
             "por_pagina": limite, "activo": bool(resumen["activo"])}
 
 
+class TrabajoDetenido(Exception):
+    """El trabajo dejó de estar activo mientras se descargaba una página."""
+
+
+def crear_busqueda(usuario):
+    with _db() as conn, conn.cursor() as cur:
+        cur.execute("DELETE FROM reservo_busquedas_tratamientos"
+                    " WHERE actualizado < UTC_TIMESTAMP() - INTERVAL 1 DAY LIMIT 500")
+        cur.execute("INSERT INTO reservo_busquedas_tratamientos (usuario,estado,actualizado)"
+                    " VALUES (%s,'ejecutando',UTC_TIMESTAMP())", (usuario,))
+        identificador = cur.lastrowid
+        conn.commit()
+        return identificador
+
+
+def estado_busqueda(identificador, usuario, *, cancelar=False):
+    with _db() as conn, conn.cursor() as cur:
+        cur.execute("UPDATE reservo_busquedas_tratamientos SET estado=%s, detalle=%s"
+                    " WHERE id=%s AND usuario=%s AND estado='ejecutando'" +
+                    ("" if cancelar else " AND actualizado < UTC_TIMESTAMP() - INTERVAL 10 MINUTE"),
+                    ("cancelado" if cancelar else "error",
+                     None if cancelar else "Búsqueda interrumpida. Reinicia la búsqueda.",
+                     identificador, usuario))
+        interrumpida = not cancelar and cur.rowcount == 1
+        cur.execute("SELECT estado,paginas,resultado,detalle FROM reservo_busquedas_tratamientos"
+                    " WHERE id=%s AND usuario=%s", (identificador, usuario))
+        fila = cur.fetchone()
+        conn.commit()
+    if not fila:
+        raise LookupError("Búsqueda no encontrada o caducada.")
+    if interrumpida:
+        from db import log_error
+        log_error(f"Reservo búsqueda #{identificador} interrumpida tras 10 minutos sin avance"
+                  f" ({fila['paginas']} páginas revisadas). Revisar servicio y conexión con Reservo.")
+    fila["items"] = json.loads(fila.pop("resultado") or "[]")
+    return fila
+
+
+def avanzar_busqueda(identificador, *, resultado=None, error=None):
+    with _db() as conn, conn.cursor() as cur:
+        if resultado is None and error is None:
+            cur.execute("UPDATE reservo_busquedas_tratamientos SET paginas=paginas+1,"
+                        " actualizado=UTC_TIMESTAMP() WHERE id=%s AND estado='ejecutando'",
+                        (identificador,))
+        else:
+            cur.execute("UPDATE reservo_busquedas_tratamientos SET estado=%s,resultado=%s,"
+                        " detalle=%s, actualizado=UTC_TIMESTAMP() WHERE id=%s AND estado='ejecutando'",
+                        ("error" if error else "completado", json.dumps(resultado or [], ensure_ascii=False),
+                         error[:255] if error else None, identificador))
+        if not cur.rowcount:
+            return False
+        conn.commit()
+        return True
+
+
+def cancelar_sincronizacion(job_id):
+    with _db() as conn, conn.cursor() as cur:
+        cur.execute("UPDATE reservo_sincronizaciones SET estado='cancelado', terminado_en=UTC_TIMESTAMP()"
+                    " WHERE id=%s AND estado IN ('pendiente','ejecutando')", (job_id,))
+        if not cur.rowcount:
+            raise ValueError("La consulta ya no está activa.")
+        conn.commit()
+
+
+def _verificar_ejecucion(cur, job_id, afectadas):
+    # Un UPDATE sin cambios también puede devolver cero filas.
+    if afectadas == 0:
+        cur.execute("SELECT estado FROM reservo_sincronizaciones WHERE id=%s FOR UPDATE", (job_id,))
+        if (cur.fetchone() or {}).get("estado") != "ejecutando":
+            raise TrabajoDetenido()
+
+
 def reintentar_sincronizacion(job_id: int, usuario: str, config: dict) -> dict:
     original = obtener_sincronizacion(job_id)
     if not original:
         raise LookupError("No se encontró la sincronización.")
-    if original["estado"] not in ("error", "completado_con_advertencias"):
-        raise ValueError("Solo se pueden reintentar sincronizaciones con error o advertencias.")
+    if original["estado"] not in ("error", "completado_con_advertencias", "completado", "cancelado"):
+        raise ValueError("Cancela la consulta activa antes de reiniciarla.")
     tratamientos = original.get("tratamientos") or []
     if not tratamientos or any(not item.get("nombre") for item in tratamientos):
         raise ValueError("Este registro antiguo no conserva los nombres de tratamiento; inicia una consulta nueva.")
@@ -1041,8 +1117,10 @@ def _actualizar_progreso(job_id: int, **valores):
         return
     asignacion = ",".join(f"{k}=%s" for k in cambios) + ",heartbeat_en=UTC_TIMESTAMP()"
     with conectar() as conn, conn.cursor() as cur:
-        cur.execute(f"UPDATE reservo_sincronizaciones SET {asignacion} WHERE id=%s",
-                    (*cambios.values(), job_id))
+        afectadas = cur.execute(
+            f"UPDATE reservo_sincronizaciones SET {asignacion} WHERE id=%s AND estado='ejecutando'",
+            (*cambios.values(), job_id))
+        _verificar_ejecucion(cur, job_id, afectadas)
         conn.commit()
 
 
@@ -1188,8 +1266,13 @@ def _guardar_pagina(job_id: int, codigo: str,
                              "pacientes_actualizados=pacientes_actualizados+%s",
                              "heartbeat_en=UTC_TIMESTAMP()"))
         parametros.extend((nuevos, actualizados, job_id))
-        cur.execute("UPDATE reservo_sincronizaciones SET " + ",".join(asignaciones) +
-                    " WHERE id=%s", parametros)
+        afectadas = cur.execute("UPDATE reservo_sincronizaciones SET " + ",".join(asignaciones) +
+                    " WHERE id=%s AND estado='ejecutando'", parametros)
+        try:
+            _verificar_ejecucion(cur, job_id, afectadas)
+        except TrabajoDetenido:
+            conn.rollback()
+            raise
         from snw.seguridad.supresion import limpiar_cerrojos_baja_inactivos
         limpiar_cerrojos_baja_inactivos(cur, huellas_baja_inactivas)
         conn.commit()
@@ -1197,6 +1280,13 @@ def _guardar_pagina(job_id: int, codigo: str,
 
 
 def _procesar(job: dict) -> None:
+    try:
+        _ejecutar_consulta(job)
+    except TrabajoDetenido:
+        return
+
+
+def _ejecutar_consulta(job: dict) -> None:
     from db import config_all, log_error
     codigo = job["clinica_codigo"]
     try:
@@ -1290,6 +1380,8 @@ def _procesar(job: dict) -> None:
         estado_final = "completado_con_advertencias" if descartados else "completado"
         _auditar_sincronizacion(job, estado_final,
                                 f"{len(vistos)} pacientes únicos; {descartados} descartados")
+    except TrabajoDetenido:
+        raise
     except Exception as exc:
         log_error(f"sincronización Reservo #{job['id']} ({codigo})", exc, solo_tipo=True)
         resumen = resumen_error_seguro(exc)
@@ -1394,7 +1486,7 @@ def _deshacer_sincronizacion_bloqueada(job_id: int) -> dict:
         job = cur.fetchone()
         if not job:
             raise LookupError("No se encontró la búsqueda.")
-        if job["estado"] not in ("completado", "completado_con_advertencias", "error", "deshecho"):
+        if job["estado"] not in ("completado", "completado_con_advertencias", "error", "cancelado", "deshecho"):
             raise ValueError("Solo se puede deshacer una búsqueda terminada.")
         cur.execute("SELECT id FROM reservo_sincronizaciones WHERE clinica_codigo=%s"
                     " AND id<>%s AND estado IN ('pendiente','ejecutando') LIMIT 1 FOR UPDATE",
@@ -1525,6 +1617,14 @@ def configurar_tablas(cur):
         " CONSTRAINT fk_reservo_paciente_tratamiento FOREIGN KEY (paciente_id)"
         " REFERENCES reservo_pacientes(id) ON DELETE CASCADE"
         ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+    )
+    cur.execute(
+        "CREATE TABLE IF NOT EXISTS reservo_busquedas_tratamientos ("
+        " id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, usuario VARCHAR(150) NOT NULL,"
+        " estado VARCHAR(20) NOT NULL, paginas INT UNSIGNED NOT NULL DEFAULT 0,"
+        " resultado LONGTEXT NULL, detalle VARCHAR(255) NULL, actualizado DATETIME NOT NULL,"
+        " INDEX ix_busqueda_actualizado(actualizado)"
+        ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
     )
     cur.execute(
         "CREATE TABLE IF NOT EXISTS reservo_sincronizaciones ("

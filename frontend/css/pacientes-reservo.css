@@ -164,3 +164,8 @@
   .reservo-modal__acciones { flex-direction: column-reverse; }
   .reservo-modal__acciones .btn { width: 100%; justify-content: center; }
 }
+
+.reservo-controles { display: flex; align-items: center; flex-wrap: wrap; gap: .65rem; }
+#controlesBusqueda { margin: .75rem 0; }
+.reservo-controles[hidden], .reservo-controles button[hidden], #btnIniciarReservo[hidden] { display: none; }
+.reservo-form__accion--final { flex-wrap: wrap; gap: .75rem; }

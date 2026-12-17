@@ -14,7 +14,7 @@
   <link rel="stylesheet" href="css/admin.css?v=tokens1">
   <link rel="stylesheet" href="css/refinamiento.css?v=merge-frontend1">
   <link rel="stylesheet" href="css/estilo-nuevo.css?v=ui-unslop1">
-  <link rel="stylesheet" href="css/pacientes-reservo.css?v=comparacion-clinicas1">
+  <link rel="stylesheet" href="css/pacientes-reservo.css?v=control-reservo1">
   <script src="js/tema.js?v=scrollbar1"></script>
 </head>
 <body data-pagina="pacientes_reservo" data-seccion="administracion">
@@ -137,6 +137,10 @@
             </div>
             <div class="field reservo-form__tratamientos">
               <div class="reservo-form__paso"><span>2</span><strong>Tratamientos disponibles</strong><small id="reservoSeleccionados">0 seleccionados</small></div>
+              <div class="reservo-controles" id="controlesBusqueda" hidden>
+                <button type="button" class="btn btn--ghost" id="reiniciarBusqueda"><i class="fa-solid fa-rotate-right" aria-hidden="true"></i> Reiniciar búsqueda</button>
+                <button type="button" class="btn btn--danger-ghost" id="cancelarBusqueda"><i class="fa-solid fa-stop" aria-hidden="true"></i> Cancelar búsqueda</button>
+              </div>
               <div class="reservo-tratamientos__herramientas" id="reservoHerramientas" hidden>
                 <input id="reservoBuscarTratamiento" type="search" placeholder="Buscar tratamiento" aria-label="Buscar tratamiento">
                 <button class="btn btn--ghost" id="reservoSeleccionarTodos" type="button">Seleccionar todos</button>
@@ -149,6 +153,11 @@
             </div>
             <div class="reservo-form__accion reservo-form__accion--final">
               <div class="reservo-form__paso"><span>3</span><strong>Iniciar consulta</strong></div>
+              <div class="reservo-controles" id="controlesConsulta" hidden>
+                <strong id="consultaActual"></strong>
+                <button type="button" class="btn btn--ghost" id="reiniciarConsulta"><i class="fa-solid fa-rotate-right" aria-hidden="true"></i> Reiniciar consulta</button>
+                <button type="button" class="btn btn--danger-ghost" id="cancelarConsulta"><i class="fa-solid fa-stop" aria-hidden="true"></i> Cancelar consulta</button>
+              </div>
               <button class="btn btn--primary" id="btnIniciarReservo" type="submit">
                 <i class="fa-solid fa-play" aria-hidden="true"></i> Iniciar consulta
               </button>
@@ -229,7 +238,7 @@
     </section>
   </div>
   <script src="js/layout.js?v=reservo-nav2"></script>
-  <script src="js/pacientes-reservo.js?v=rendimiento1"></script>
+  <script src="js/pacientes-reservo.js?v=control-reservo1"></script>
   <script src="vendor/bootstrap/bootstrap.bundle.min.js"></script>
 </body>
 </html>

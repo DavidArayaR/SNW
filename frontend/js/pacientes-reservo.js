@@ -56,6 +56,9 @@
   let confirmacionActiva = null;
   let treatmentsByUuid = new Map();
   let loadingTreatments = false;
+  let busqueda = null;
+  let consultaActiva = null;
+  const rutaBusqueda = "api/reservo/tratamientos/busquedas";
   let guardarJobId = null;
   let previewTimer = null;
   let previewVersion = 0;
@@ -90,8 +93,10 @@
     const estadoListo = clinic?.estado_atendido_codigo && clinic?.estado_atendido_verificado;
     ui.selectedCount.textContent = `${seleccionados} seleccionado${seleccionados === 1 ? "" : "s"}`;
     ui.searchTreatments.disabled = loadingTreatments || !clinic?.token_disponible || !ui.from.value || !ui.to.value;
-    ui.start.disabled = loadingTreatments || !clinic?.token_disponible || !estadoListo || !seleccionados;
-    if (!clinic?.token_disponible) {
+    ui.start.disabled = !!consultaActiva || loadingTreatments || !clinic?.token_disponible || !estadoListo || !seleccionados;
+    if (loadingTreatments) {
+      mostrarAviso("Buscando tratamientos en segundo plano…");
+    } else if (!clinic?.token_disponible) {
       mostrarAviso("Configura el token API de esta clínica en Configuración → Integraciones.", "warning");
     } else if (!estadoListo) {
       mostrarAviso("Sincronización bloqueada: primero confirma el código «Atendido» a partir de una cita real en Configuración → Integraciones.", "warning");
@@ -111,20 +116,48 @@
     actualizarClinica();
   }
 
-  async function consultarTratamientos() {
-    const criterio = `${ui.clinic.value}|${ui.from.value}|${ui.to.value}`;
-    loadingTreatments = true;
-    actualizarClinica();
-    ui.tools.hidden = true;
-    ui.treatments.classList.add("reservo-tratamientos--cargando");
-    ui.treatments.textContent = "Consultando tratamientos en Reservo…";
+  async function detenerBusqueda() {
+    const anterior = busqueda;
+    if (!anterior) return;
+    busqueda = null;
+    loadingTreatments = false;
+    $("#cancelarBusqueda").hidden = true;
+    limpiarTratamientos("Búsqueda cancelada.");
     try {
-      const data = await request("api/reservo/tratamientos", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ clinica_codigo: ui.clinic.value,
-          fecha_desde: ui.from.value, fecha_hasta: ui.to.value }),
-      });
-      if (criterio !== `${ui.clinic.value}|${ui.from.value}|${ui.to.value}`) return;
+      const { id } = await anterior;
+      await request(`${rutaBusqueda}/${id}/cancelar`, { method: "POST" });
+    } catch (error) {
+      if (!busqueda) mostrarAviso("No se pudo confirmar la cancelación. " + error.message, "error");
+      return false;
+    }
+    return true;
+  }
+
+  async function consultarTratamientos(reiniciar = false) {
+    if (busqueda || ui.searchTreatments.disabled) return;
+    loadingTreatments = true;
+    limpiarTratamientos("Consultando tratamientos en Reservo…");
+    $("#controlesBusqueda").hidden = false;
+    $("#cancelarBusqueda").hidden = false;
+    ui.treatments.classList.add("reservo-tratamientos--cargando");
+    const actual = request(rutaBusqueda + (reiniciar ? "?actualizar=true" : ""), {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ clinica_codigo: ui.clinic.value,
+        fecha_desde: ui.from.value, fecha_hasta: ui.to.value }),
+    });
+    busqueda = actual;
+    try {
+      const { id } = await actual;
+      let data;
+      while (actual === busqueda) {
+        data = await request(`${rutaBusqueda}/${id}`);
+        if (actual !== busqueda) return;
+        if (data.estado === "completado") break;
+        if (data.estado !== "ejecutando") throw new Error(data.detalle || "Búsqueda cancelada.");
+        ui.treatments.textContent = `Búsqueda #${id} en curso · ${data.paginas} páginas revisadas`;
+        await new Promise(resolve => setTimeout(resolve, 2500));
+      }
+      if (actual !== busqueda) return;
       const tratamientos = data.items || [];
       if (!tratamientos.length) {
         limpiarTratamientos("Reservo no devolvió tratamientos para ese rango.");
@@ -139,10 +172,14 @@
         `<span>${escapar(item.nombre)}</span></label>`).join("");
       actualizarClinica();
     } catch (error) {
-      limpiarTratamientos(error.message || "No se pudieron consultar los tratamientos.");
+      if (actual === busqueda) limpiarTratamientos(error.message || "No se pudieron consultar los tratamientos.");
     } finally {
-      loadingTreatments = false;
-      actualizarClinica();
+      if (actual === busqueda) {
+        busqueda = null;
+        loadingTreatments = false;
+        $("#cancelarBusqueda").hidden = true;
+        actualizarClinica();
+      }
     }
   }
 
@@ -180,7 +217,7 @@
   function estadoTexto(estado) {
     return ({ pendiente: "Pendiente", ejecutando: "En curso", completado: "Completado",
       completado_con_advertencias: "Con advertencias", error: "Error",
-      deshecho: "Deshecho" })[estado] || estado || "—";
+      cancelado: "Cancelado", deshecho: "Deshecho" })[estado] || estado || "—";
   }
 
   function ubicarConfirmacion() {
@@ -258,19 +295,55 @@
     }
   }
 
-  async function reintentar(id, boton) {
-    boton.disabled = true;
+  function seleccionarConsulta(id) {
+    selectedSyncId = Number(id) || null;
+    ui.currentQuery.hidden = !selectedSyncId;
+    ui.clinicFilter.value = "";
+    ui.treatmentFilter.value = "";
+    ui.fromFilter.value = "";
+    ui.toFilter.value = "";
+    ui.search.value = "";
+    page = 1;
+    syncPage = 1;
+  }
+
+  function mostrarConsulta(item) {
+    consultaActiva = item && ["pendiente", "ejecutando"].includes(item.estado) ? item.id : null;
+    $("#controlesConsulta").hidden = !consultaActiva;
+    $("#consultaActual").textContent = consultaActiva ? `Consulta #${consultaActiva} · ${item.clinica_codigo}` : "";
+    ui.start.hidden = !!consultaActiva;
+    if (!consultaActiva && ui.start.disabled && !loadingTreatments) actualizarClinica();
+  }
+
+  let cambiandoConsulta = false;
+  async function controlarConsulta(id, cancelar, reiniciar) {
+    if (!id || cambiandoConsulta) return;
+    cambiandoConsulta = true;
+    const ruta = `api/reservo/sincronizaciones/${id}`;
     try {
-      await request(`api/reservo/sincronizaciones/${id}/reintentar`, { method: "POST" });
-      mostrarAviso("Se creó una nueva sincronización. Los pacientes se deduplicarán por clínica y UUID de Reservo.", "success");
+      if (cancelar) {
+        await request(ruta + "/cancelar", { method: "POST" });
+        if (Number(consultaActiva) === Number(id)) mostrarConsulta(null);
+      }
+      if (reiniciar) {
+        const nueva = await request(ruta + "/reintentar", { method: "POST" });
+        mostrarConsulta(nueva);
+        seleccionarConsulta(nueva.id);
+        iniciarSondeo();
+      }
       await cargarSincronizaciones();
-      iniciarSondeo();
+      await cargarPacientes();
+      mostrarAviso(reiniciar ? "Consulta reiniciada desde el principio con los mismos tratamientos."
+        : "Consulta cancelada. Se conservaron las páginas guardadas. Puedes quitarlas con «Deshacer búsqueda».", "success");
     } catch (error) {
       mostrarAviso(error.message, "error");
+      cargarSincronizaciones().catch(() => {});
     } finally {
-      boton.disabled = false;
+      cambiandoConsulta = false;
     }
   }
+  $("#cancelarConsulta").addEventListener("click", () => controlarConsulta(consultaActiva, true, false));
+  $("#reiniciarConsulta").addEventListener("click", () => controlarConsulta(consultaActiva, true, true));
 
   async function prepararVistaPreviaBase() {
     const version = ++previewVersion;
@@ -354,6 +427,10 @@
     if (data.activo) iniciarSondeo();
     cerrarConfirmacion(false);
     const filas = data.items || [];
+    if (consultaActiva) {
+      const actual = filas.find(item => Number(item.id) === Number(consultaActiva));
+      if (actual || !data.activo) mostrarConsulta(actual);
+    }
     if (!filas.length) {
       ui.syncs.innerHTML = '<tr><td colspan="6" class="reservo-vacio">Todavía no hay sincronizaciones.</td></tr>';
       return data.activo;
@@ -364,9 +441,11 @@
       const progreso = item.estado === "completado" || item.estado === "completado_con_advertencias"
         ? 100 : Math.min(100, Math.round(100 * Number(item.periodos_completados || 0) / Math.max(1, Number(item.periodos_total || 0))));
       const pacientes = `${Number(item.pacientes_unicos || 0)} únicos · ${Number(item.pacientes_nuevos || 0)} nuevos · ${Number(item.pacientes_actualizados || 0)} actualizados`;
-      const reintentarBoton = ["error", "completado_con_advertencias"].includes(item.estado)
-        ? `<button type="button" class="btn btn--ghost reservo-reintentar" data-reintentar="${Number(item.id)}"><i class="fa-solid fa-rotate-right" aria-hidden="true"></i> Reintentar</button>` : "";
-      const deshacerBoton = ["completado", "completado_con_advertencias", "error"].includes(item.estado)
+      const activa = ["pendiente", "ejecutando"].includes(item.estado);
+      const reintentarBoton = (activa || (item.tratamientos || []).some(t => t.nombre))
+        ? `<button type="button" class="btn btn--ghost" data-reiniciar="${Number(item.id)}" data-activa="${activa}">Reiniciar consulta</button>` +
+          (activa ? `<button type="button" class="btn btn--danger-ghost" data-cancelar="${Number(item.id)}">Cancelar consulta</button>` : "") : "";
+      const deshacerBoton = ["completado", "completado_con_advertencias", "error", "cancelado"].includes(item.estado)
         ? `<button type="button" class="btn btn--danger-ghost" data-deshacer="${Number(item.id)}"><i class="fa-solid fa-rotate-left" aria-hidden="true"></i> Deshacer búsqueda</button>` : "";
       const accion = item.estado === "deshecho"
         ? `<small>${Number(item.pacientes_revertidos || 0)} pacientes quitados</small>`
@@ -380,8 +459,10 @@
         `<td><strong>${pacientes}</strong><br><small>${Number(item.citas_atendidas || 0)} atendidas · ${Number(item.citas_tratamiento || 0)} con tratamiento · ${Number(item.pacientes_duplicados || 0)} duplicados</small></td>` +
         `<td>${accion}</td></tr>`;
     }).join("");
-    ui.syncs.querySelectorAll("[data-reintentar]").forEach((boton) =>
-      boton.addEventListener("click", () => reintentar(boton.dataset.reintentar, boton)));
+    ui.syncs.querySelectorAll("[data-reiniciar]").forEach(boton =>
+      boton.addEventListener("click", () => controlarConsulta(boton.dataset.reiniciar, boton.dataset.activa === "true", true)));
+    ui.syncs.querySelectorAll("[data-cancelar]").forEach(boton =>
+      boton.addEventListener("click", () => controlarConsulta(boton.dataset.cancelar, true, false)));
     ui.syncs.querySelectorAll("[data-deshacer]").forEach((boton) =>
       boton.addEventListener("click", () => mostrarConfirmacion(boton, {
         titulo: "¿Deshacer esta búsqueda?",
@@ -478,9 +559,20 @@
     }
   }
 
-  ui.clinic.addEventListener("change", () => limpiarTratamientos());
-  ui.from.addEventListener("change", () => limpiarTratamientos());
-  ui.to.addEventListener("change", () => limpiarTratamientos());
+  [ui.clinic, ui.from, ui.to].forEach(campo => campo.addEventListener("change", () => {
+    detenerBusqueda();
+    $("#controlesBusqueda").hidden = true;
+    mostrarConsulta(null);
+    limpiarTratamientos();
+  }));
+  $("#cancelarBusqueda").addEventListener("click", () => detenerBusqueda());
+  $("#reiniciarBusqueda").addEventListener("click", async () => {
+    const boton = $("#reiniciarBusqueda");
+    boton.disabled = true;
+    try {
+      if (await detenerBusqueda() !== false && !$("#controlesBusqueda").hidden) consultarTratamientos(true);
+    } finally { boton.disabled = false; }
+  });
   ui.treatments.addEventListener("change", (evento) => {
     if (evento.target.matches("[data-tratamiento]") &&
         ui.treatments.querySelectorAll("[data-tratamiento]:checked").length > 50) {
@@ -507,9 +599,10 @@
     ui.treatments.querySelectorAll("[data-tratamiento]").forEach((entry) => { entry.checked = false; });
     actualizarClinica();
   });
-  ui.searchTreatments.addEventListener("click", consultarTratamientos);
+  ui.searchTreatments.addEventListener("click", () => consultarTratamientos());
   ui.form.addEventListener("submit", async (evento) => {
     evento.preventDefault();
+    if (ui.start.disabled) return;
     ui.start.disabled = true;
     try {
       const trabajo = await request("api/reservo/sincronizaciones", {
@@ -517,15 +610,8 @@
         body: JSON.stringify({ clinica_codigo: ui.clinic.value, fecha_desde: ui.from.value,
           fecha_hasta: ui.to.value, tratamientos: tratamientosSeleccionados() }),
       });
-      selectedSyncId = Number(trabajo.id) || null;
-      ui.currentQuery.hidden = !selectedSyncId;
-      ui.clinicFilter.value = "";
-      ui.treatmentFilter.value = "";
-      ui.fromFilter.value = "";
-      ui.toFilter.value = "";
-      ui.search.value = "";
-      page = 1;
-      syncPage = 1;
+      mostrarConsulta(trabajo);
+      seleccionarConsulta(trabajo.id);
       await cargarSincronizaciones();
       await cargarPacientes();
       mostrarAviso("Consulta iniciada. El progreso se actualizará aquí; no se enviará ningún WhatsApp.", "success");

@@ -6269,8 +6269,73 @@ def probar_conexion_reservo(codigo: str, body: ReservoProbarIn | None = None,
             cliente.close()
 
 
+def iniciar_busqueda_reservo(body: ReservoBuscarTratamientosIn, background_tasks: BackgroundTasks,
+                             actualizar: bool = False, sesion: dict = Depends(solo_admin)):
+    if body.clinica_codigo not in RESERVO_CLINICAS:
+        raise HTTPException(404, detail="Clínica Reservo no reconocida.")
+    if _fecha_reservo(body.fecha_desde) > _fecha_reservo(body.fecha_hasta):
+        raise HTTPException(422, detail="La fecha inicial no puede ser posterior a la fecha final.")
+    usuario = sesion["usuario"]
+    identificador = reservo_pacientes.crear_busqueda(usuario)
+    background_tasks.add_task(_buscar_tratamientos_reservo, identificador, body, usuario, actualizar)
+    return {"id": identificador}
+
+
+def _buscar_tratamientos_reservo(identificador, body, usuario, actualizar):
+    contexto = f"Reservo búsqueda #{identificador} ({body.clinica_codigo}, {body.fecha_desde} a {body.fecha_hasta})"
+    try:
+        # Serializar escritores para que un reinicio no mezcle páginas de caché.
+        with conectar() as conn, conn.cursor() as cur:
+            clave = f"snw-tratamientos-{body.clinica_codigo}"
+            cur.execute("SELECT GET_LOCK(%s, 20) AS adquirido", (clave,))
+            if not (cur.fetchone() or {}).get("adquirido"):
+                raise HTTPException(409, detail="Hay otra búsqueda en curso. Vuelve a intentarlo en unos segundos.")
+            try:
+                if reservo_pacientes.estado_busqueda(identificador, usuario)["estado"] != "ejecutando":
+                    return
+                print(f"[INFO] {contexto} iniciada", flush=True)
+                resultado = _listar_tratamientos_reservo(body, {"usuario": usuario}, identificador, actualizar)
+                if reservo_pacientes.avanzar_busqueda(identificador, resultado=resultado["items"]):
+                    print(f"[INFO] {contexto} completada", flush=True)
+            finally:
+                cur.execute("SELECT RELEASE_LOCK(%s)", (clave,))
+    except reservo_pacientes.TrabajoDetenido:
+        print(f"[INFO] {contexto} cancelada", flush=True)
+    except Exception as exc:
+        detalle = str(exc.detail) if isinstance(exc, HTTPException) else "Falló la búsqueda de tratamientos."
+        log_error(f"{contexto}: {detalle}", exc, solo_tipo=True)
+        reservo_pacientes.avanzar_busqueda(identificador, error=detalle)
+
+
+def obtener_busqueda_reservo(busqueda_id: int, sesion: dict = Depends(solo_admin)):
+    try:
+        return reservo_pacientes.estado_busqueda(busqueda_id, sesion["usuario"])
+    except LookupError as exc:
+        raise HTTPException(404, detail=str(exc)) from exc
+
+
+def cancelar_busqueda_reservo(busqueda_id: int, sesion: dict = Depends(solo_admin)):
+    try:
+        return reservo_pacientes.estado_busqueda(busqueda_id, sesion["usuario"], cancelar=True)
+    except LookupError as exc:
+        raise HTTPException(404, detail=str(exc)) from exc
+
+
+def cancelar_sincronizacion_reservo(job_id: int, sesion: dict = Depends(solo_admin)):
+    try:
+        reservo_pacientes.cancelar_sincronizacion(job_id)
+    except ValueError as exc:
+        raise HTTPException(409, detail=str(exc)) from exc
+    auditoria_registrar(sesion["usuario"], "reservo_cancelar", str(job_id), "Consulta cancelada")
+    return {"estado": "cancelado"}
+
+
 def listar_tratamientos_reservo(body: ReservoBuscarTratamientosIn,
                                 sesion: dict = Depends(solo_admin)):
+    return _listar_tratamientos_reservo(body, sesion)
+
+
+def _listar_tratamientos_reservo(body, sesion, busqueda_id=None, actualizar=False):
     if body.clinica_codigo not in RESERVO_CLINICAS:
         raise HTTPException(404, detail="Clínica Reservo no reconocida.")
     desde, hasta = _fecha_reservo(body.fecha_desde), _fecha_reservo(body.fecha_hasta)
@@ -6286,7 +6351,7 @@ def listar_tratamientos_reservo(body: ReservoBuscarTratamientosIn,
                             if str(config.get(clave_estado_verificado_reservo(body.clinica_codigo)) or "").lower()
                             in ("true", "1", "si", "sí") else "")
         try:
-            tratamientos = reservo_pacientes.obtener_tratamientos_cache(
+            tratamientos = None if actualizar else reservo_pacientes.obtener_tratamientos_cache(
                 body.clinica_codigo, desde, hasta, token)
             if tratamientos is not None and not reservo_pacientes.paginas_citas_cache(
                     body.clinica_codigo, desde, hasta, token, estado_atendido):
@@ -6309,6 +6374,8 @@ def listar_tratamientos_reservo(body: ReservoBuscarTratamientosIn,
 
             def conservar_pagina(tramo_desde, tramo_hasta, pagina, citas):
                 nonlocal paginas, cache_disponible
+                if busqueda_id and not reservo_pacientes.avanzar_busqueda(busqueda_id):
+                    raise reservo_pacientes.TrabajoDetenido()
                 paginas += 1
                 if cache_disponible:
                     try:
@@ -6333,6 +6400,8 @@ def listar_tratamientos_reservo(body: ReservoBuscarTratamientosIn,
                             f"Rango {desde} a {hasta}; {len(tratamientos)} nombres de tratamiento;"
                             f" origen {origen}; sin guardar pacientes")
         return {"items": tratamientos}
+    except reservo_pacientes.TrabajoDetenido:
+        raise
     except reservo_pacientes.ReservoError as exc:
         log_error(f"listar tratamientos Reservo {body.clinica_codigo}: {exc.categoria}")
         raise HTTPException(502, detail=exc.categoria) from exc
