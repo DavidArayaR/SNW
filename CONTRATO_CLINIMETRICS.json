@@ -1,0 +1,130 @@
+{
+  "method": "POST",
+  "path": "/api/snw/deliveries",
+  "authentication": "Bearer",
+  "content_type": "application/json",
+  "schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "clinic",
+      "reference",
+      "revision",
+      "effective_date",
+      "messages",
+      "unit_cost",
+      "currency",
+      "estimate",
+      "cut_amount",
+      "payable"
+    ],
+    "properties": {
+      "clinic": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 120
+      },
+      "reference": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 180
+      },
+      "revision": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 9223372036854775807
+      },
+      "effective_date": {
+        "type": "string",
+        "format": "date"
+      },
+      "messages": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 2147483647
+      },
+      "unit_cost": {
+        "type": "string",
+        "pattern": "^[0-9]{1,14}(\\.[0-9]{1,10})?$"
+      },
+      "currency": {
+        "const": "CLP"
+      },
+      "estimate": {
+        "type": "string",
+        "pattern": "^(0|[1-9][0-9]{0,19})$"
+      },
+      "cut_amount": {
+        "type": "string",
+        "pattern": "^(0|[1-9][0-9]{0,18})$"
+      },
+      "payable": {
+        "type": "string",
+        "pattern": "^(0|[1-9][0-9]{0,18})$"
+      }
+    }
+  },
+  "rules": [
+    "cut_amount + payable = estimate",
+    "SNW envía cut_amount = 0 y payable = estimate",
+    "Total acumulado por referencia, redondeado HALF_UP a pesos después de multiplicar.",
+    "Mismo contenido por revisión. Las revisiones posteriores mantienen clínica, referencia y fecha."
+  ],
+  "example": {
+    "clinic": "1",
+    "reference": "snw-12548-20261222-marketing",
+    "revision": 1,
+    "effective_date": "2026-12-22",
+    "messages": 1000,
+    "unit_cost": "35.50",
+    "currency": "CLP",
+    "estimate": "35500",
+    "cut_amount": "0",
+    "payable": "35500"
+  },
+  "responses": [
+    {
+      "data": {
+        "status": "estimated",
+        "id": 123,
+        "version": 1
+      },
+      "error": null
+    },
+    {
+      "data": {
+        "status": "duplicate",
+        "id": 123
+      },
+      "error": null
+    },
+    {
+      "data": {
+        "status": "pending",
+        "reason": "PERIOD_CLOSED"
+      },
+      "error": null
+    }
+  ],
+  "pending_reasons": [
+    "UNMAPPED",
+    "PERIOD_CLOSED",
+    "CATALOG",
+    "REVIEW_REQUIRED"
+  ],
+  "conflict": "409 STALE_SOURCE",
+  "retry": [
+    408,
+    429,
+    500,
+    502,
+    503,
+    504
+  ],
+  "manual_review": [
+    401,
+    403,
+    409,
+    422
+  ]
+}

@@ -1814,7 +1814,7 @@ class WhatsAppService:
                 tipo = f"Meta-{codigo}" if type(codigo) is int and 1 <= codigo <= 999999 else "Meta-EntregaFallida"
                 log_error(f"webhook: mensaje {message_id} a {telefono} falló - {detalle_error}",
                           tipo_archivo=tipo)
-            self._actualizar_estado(message_id, estado, detalle_error, s.get("timestamp"))
+            self._actualizar_estado(message_id, estado, detalle_error, s.get("timestamp"), s.get("pricing"))
             acciones.append(f"estado_{estado}")
         return acciones
 
@@ -2408,7 +2408,7 @@ class WhatsAppService:
                 raise
 
     def _actualizar_estado(self, message_id: str, estado: str, detalle_error: str | None = None,
-                           timestamp: str | None = None) -> None:
+                           timestamp: str | None = None, pricing=None) -> None:
         emisor = EMISOR_WEBHOOK.get()
         filtro_emisor = " AND (wa_phone_id = %s OR wa_phone_id IS NULL)" if emisor else ""
         args_emisor = (emisor["phoneNumberId"],) if emisor else ()
@@ -2438,6 +2438,15 @@ class WhatsAppService:
         else:
             cambios = "estado_whatsapp = %s"
             valores = (estado,)
+
+        from snw.reportes.costos import indicacion_meta
+        from zoneinfo import ZoneInfo
+        marca, categoria = indicacion_meta(pricing)
+        if entrega or marca or categoria:
+            cambios += (", cm_fecha=COALESCE(cm_fecha,%s),cm_precio=COALESCE(%s,cm_precio),"
+                        " cm_categoria=COALESCE(%s,cm_categoria)")
+            local = entrega.astimezone(ZoneInfo("America/Santiago")).replace(tzinfo=None) if entrega else None
+            valores += (local,marca,categoria)
 
         def guardar():
             with conectar_rapido() as conn, conn.cursor() as cur:

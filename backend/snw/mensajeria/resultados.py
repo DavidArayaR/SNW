@@ -65,6 +65,7 @@ class Resultados:
         cols = db.columnas_tabla(self.tabla, j["ambiente"])
         if "estado" not in cols:
             raise RuntimeError("No se pudo verificar la tabla de pacientes")
+        pruebas = {normalizar_telefono(n) for n in db.config_get("numeros_prueba_prod", "").split(",")}
         with db.conectar_rapido() as conn, conn.cursor() as cur:
             cur.execute(f"SELECT id,telefono FROM {self.tabla} WHERE id IN %s ORDER BY id FOR UPDATE",
                         ([d["id"] for _,d,*_ in lote],))
@@ -74,12 +75,13 @@ class Resultados:
             cur.executemany(
                 "INSERT INTO log_envios (envio_id,paciente_id,nombre_paciente,numero_telefono,mensaje,"
                 "plantilla_clave,estado_envio,descripcion_error,whatsapp_message_id,estado_whatsapp,"
-                "area_id,tabla_pacientes,wa_phone_id,centro_codigo,numero_emisor)"
-                " VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                "area_id,tabla_pacientes,wa_phone_id,centro_codigo,numero_emisor,cm_prueba)"
+                " VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
                 [(j["envio_id"],d["id"],d["nombre"],d["telefono"],d["mensaje"],j["plantilla"]["clave"],
                   "enviado" if ok else "error", error, mid if ok else None, "sent" if ok and mid else None,
                   j["area_id"],j["tabla_area"],em["phoneNumberId"] if ok and mid else None,
-                  em["codigo"],em["phoneNumber"]) for _,d,ok,mid,error in lote])
+                  em["codigo"],em["phoneNumber"],int(j["ambiente"]=="desarrollo" or d["telefono"] in pruebas))
+                 for _,d,ok,mid,error in lote])
             for ok in (False, True):
                 ids = [d["id"] for _,d,aceptado,_,_ in lote if aceptado == ok]
                 if not ids:
