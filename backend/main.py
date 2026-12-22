@@ -1,6 +1,7 @@
 ﻿import asyncio
 
 import datetime
+from decimal import Decimal
 import contextvars
 from contextlib import nullcontext
 from concurrent.futures import ThreadPoolExecutor
@@ -12050,7 +12051,8 @@ _SOLO_DEV = (
 # Respuestas automáticas del sistema (texto libre, ventana de 24 h): no son
 # parte de un lote (envio_id NULL) y siempre cuentan como servicio.
 _CLAVES_RESPUESTA_AUTO = ("call_center", "baja_aviso", "retractacion_aviso",
-                          "lista_opciones", "lista_respuesta")
+                          "lista_opciones", "lista_respuesta", "consulta_aclaracion",
+                          "insulto_aviso", "reagendar_respuesta")
 # En costos entran aunque no tengan lote: si salieron por api_oficial, Meta
 # las cobró de verdad (las simuladas se excluyen por no tener message_id).
 _SOLO_PROD_O_AUTO = (
@@ -12919,13 +12921,7 @@ def _categorias_por_clave(plantillas=None) -> dict:
     return m
 
 
-def estadisticas_costos(granularidad: str = Query("mes"), area_id: int | None = Query(None),
-                        base: str = "produccion",
-                        centro: str = Query("todos"),
-                        categoria: str | None = Query(None),
-                        fecha: str | None = Query(None),
-                        periodos: str | None = Query(None),
-                        sesion: dict = Depends(solo_admin)):
+def _filtros_costos(granularidad, fecha, periodos, categoria, sesion, area_id, base, centro, *, exportar=False):
     if granularidad not in ("dia", "mes", "anio"):
         raise HTTPException(400, detail="granularidad debe ser dia, mes o anio")
     if fecha and periodos:
@@ -12955,12 +12951,158 @@ def estadisticas_costos(granularidad: str = Query("mes"), area_id: int | None = 
                        if seleccion else "")
     valores_periodos = tuple(sorted(seleccion))
     _, alcance_costos, filtro_esp, args_esp, esp = _alcance_estadisticas(sesion, area_id, base)
+    if exportar and base == "produccion":
+        alcance_costos = (f"({alcance_costos} OR envio_id IN"
+                          " (SELECT id FROM envios WHERE base_datos='paciente_reagendar'))")
     centro = centro if isinstance(centro, str) else "todos"
     if centro != "todos" and centro not in catalogo_centros(incluir_inactivas=True):
         raise HTTPException(422, detail="Centro emisor inválido.")
     filtro_centro = " AND centro_codigo = %s" if centro != "todos" else ""
     args_centro = (centro,) if filtro_centro else ()
 
+    condiciones = alcance_costos + filtro_esp + filtro_centro + filtro_periodos
+    parametros = (*args_esp, *args_centro, *((fmt, *valores_periodos) if seleccion else ()))
+    return granularidad, fecha_elegida, seleccion, categoria, fmt, centro, esp, condiciones, parametros
+
+
+def _entregas_servicio_costos(cur, claves_servicio):
+    # El cupo mensual se comparte entre bases y se aplica antes de los filtros.
+    if not claves_servicio:
+        return []
+    marcadores = ", ".join("%s" for _ in claves_servicio)
+    cur.execute(
+        "SELECT le.id, le.wa_phone_id, le.centro_codigo, le.area_id, le.envio_id, le.tabla_pacientes,"
+        " COALESCE(le.entregado_en, le.fecha_hora) AS fecha_entrega,"
+        " (SELECT e.area_id FROM envios e WHERE e.id = le.envio_id) AS area_lote,"
+        " (SELECT e.base_datos FROM envios e WHERE e.id = le.envio_id) AS base_lote"
+        " FROM log_envios le"
+        " WHERE le.estado_envio = 'enviado'"
+        " AND le.estado_whatsapp IN ('delivered', 'read')"
+        " AND le.whatsapp_message_id IS NOT NULL AND le.whatsapp_message_id<>''"
+        f" AND le.plantilla_clave IN ({marcadores})",
+        tuple(claves_servicio),
+    )
+    return list(cur.fetchall())
+
+
+def _servicio_filtrado(entregas_servicio, centro, base, esp, fmt, seleccion):
+    for r, gratis in clasificar_entregas_servicio(entregas_servicio):
+        if centro != "todos" and r.get("centro_codigo") != centro:
+            continue
+        es_dev = (r.get("base_lote") == "pacientes_dev" or
+                  (not r.get("base_lote") and r.get("tabla_pacientes") == "pacientes_dev"))
+        if (base == "desarrollo") != es_dev:
+            continue
+        if esp and (r.get("area_id") or r.get("area_lote")) != esp["id"]:
+            continue
+        fecha = r["fecha_entrega"]
+        per = fecha.strftime(fmt)
+        if seleccion and per not in seleccion:
+            continue
+        yield r, gratis, fecha, per
+
+
+def _importe_csv_clp(importe, moneda, cambio):
+    if importe is None:
+        raise HTTPException(422, detail="Faltan tarifas para algunos mensajes. Revisa las tarifas o acota el período.")
+    valor = Decimal(str(importe))
+    if not valor:
+        return "0"
+    if moneda == "USD":
+        if cambio is None:
+            raise HTTPException(409, detail="Indica cuántos pesos chilenos equivale un dólar para convertir los costos en USD.")
+        valor *= cambio
+    elif moneda != "CLP":
+        raise HTTPException(422, detail="Hay costos sin moneda o en una moneda distinta de CLP y USD.")
+    return format(valor.normalize(), "f")
+
+
+def _filas_csv_costos(grupos):
+    # Emitir una fila por mensaje sin construir el archivo entero en memoria.
+    yield b"fecha,categoria,canal,corte,por_pagar,descripcion\r\n"
+    linea = _io.StringIO()
+    escritor = _csv.writer(linea)
+    for (dia, importe, descripcion), cantidad in sorted(grupos.items()):
+        linea.seek(0)
+        linea.truncate()
+        escritor.writerow([dia, 2, 3, 0, importe, descripcion])
+        fila = linea.getvalue().encode("utf-8")
+        for inicio in range(0, cantidad, 1000):
+            yield fila * min(1000, cantidad - inicio)
+
+
+def descargar_costos_csv(granularidad: str = "mes", area_id: int | None = None,
+                          base: str = "produccion", centro: str = "todos",
+                          categoria: str | None = None, fecha: str | None = None,
+                          periodos: str | None = None, cambio: Decimal | None = None,
+                          sesion: dict = Depends(solo_admin)):
+    if cambio is not None and (not cambio.is_finite() or not 0 < cambio <= 1000000 or cambio.as_tuple().exponent < -6):
+        raise HTTPException(422, detail="Indica un tipo de cambio positivo con hasta seis decimales.")
+    _, _, seleccion, categoria, fmt, centro, esp, condiciones, parametros = _filtros_costos(
+        granularidad, fecha, periodos, categoria, sesion, area_id, base, centro, exportar=True)
+    categorias = _categorias_por_clave()
+    servicios = [clave for clave, cat in categorias.items() if cat == "service"]
+    moneda = _moneda_cuenta()
+    tarifas = _tarifas_guardadas(moneda) or _tarifas_guardadas("USD")
+    with conectar() as conn, conn.cursor() as cur:
+        cur.execute(
+            "SELECT DATE(fecha_hora) AS dia, envio_id, plantilla_clave AS clave,"
+            " precio_unitario, precio_moneda, precio_categoria, estado_whatsapp, COUNT(*) AS cantidad"
+            " FROM log_envios WHERE estado_envio='enviado' AND COALESCE(estado_whatsapp,'')<>'failed'"
+            " AND whatsapp_message_id IS NOT NULL AND whatsapp_message_id<>''"
+            " AND plantilla_clave NOT IN ('respuesta','ajuste_manual')"
+            " AND (envio_id IS NULL OR envio_id NOT IN (SELECT id FROM envios WHERE base_datos='simulacion'))"
+            f" AND {condiciones}"
+            " GROUP BY DATE(fecha_hora), envio_id, plantilla_clave, precio_unitario, precio_moneda,"
+            " precio_categoria, estado_whatsapp", parametros)
+        envios = cur.fetchall()
+        entregas = _entregas_servicio_costos(cur, servicios) if categoria in (None, "service") else []
+
+    grupos = {}
+    for fila in envios:
+        clave = fila["clave"]
+        cat = fila["precio_categoria"] or categorias.get(clave)
+        if categoria and cat != categoria:
+            continue
+        dia = fila["dia"].isoformat()
+        if clave in servicios:
+            if fila["estado_whatsapp"] in ("delivered", "read"):
+                continue  # El cupo se aplica por fecha de entrega, abajo.
+            importe, descripcion = "0", "Servicio sin entrega confirmada"
+        else:
+            precio, divisa = fila["precio_unitario"], fila["precio_moneda"]
+            if precio is None:
+                tarifa = _tarifa_para_fecha(tarifas, dia) or {}
+                precio = tarifa.get(cat) if cat in _CATS_FACTURABLES else None
+                divisa = tarifa.get("moneda")
+            importe = _importe_csv_clp(precio, divisa, cambio)
+            descripcion = f"WhatsApp - Envío #{fila['envio_id']}"
+        grupo = (dia, importe, descripcion)
+        grupos[grupo] = grupos.get(grupo, 0) + fila["cantidad"]
+    for _, gratis, entrega, _ in _servicio_filtrado(entregas, centro, base, esp, fmt, seleccion):
+        dia = entrega.date().isoformat()
+        importe = "0"
+        if not gratis:
+            tarifa = _tarifa_para_fecha(tarifas, dia) or {}
+            precio = _rate_servicio(tarifa, dia) if tarifa else None
+            importe = _importe_csv_clp(precio, tarifa.get("moneda"), cambio)
+        grupo = (dia, importe, "WhatsApp - Servicio")
+        grupos[grupo] = grupos.get(grupo, 0) + 1
+    if not grupos:
+        raise HTTPException(404, detail="No hay mensajes enviados para los filtros seleccionados.")
+    return StreamingResponse(_filas_csv_costos(grupos), media_type="text/csv", headers={
+        "Content-Disposition": "attachment; filename=costos_whatsapp.csv", "Cache-Control": "no-store"})
+
+
+def estadisticas_costos(granularidad: str = Query("mes"), area_id: int | None = Query(None),
+                        base: str = "produccion",
+                        centro: str = Query("todos"),
+                        categoria: str | None = Query(None),
+                        fecha: str | None = Query(None),
+                        periodos: str | None = Query(None),
+                        sesion: dict = Depends(solo_admin)):
+    granularidad, fecha_elegida, seleccion, categoria, fmt, centro, esp, condiciones, parametros = _filtros_costos(
+        granularidad, fecha, periodos, categoria, sesion, area_id, base, centro)
     moneda = _moneda_cuenta()
     tarifas = _tarifas_guardadas(moneda) or _tarifas_guardadas("USD")
     cats_clave = _categorias_por_clave()
@@ -12976,35 +13118,14 @@ def estadisticas_costos(granularidad: str = Query("mes"), area_id: int | None = 
             " FROM log_envios"
             " WHERE estado_envio = 'enviado'"
             "   AND plantilla_clave NOT IN ('respuesta', 'ajuste_manual')"
-            f"   AND {alcance_costos}"
-            f"{filtro_esp}{filtro_centro}"
-            f"{filtro_periodos}"
+            f"   AND {condiciones}"
             " GROUP BY periodo, plantilla_clave ORDER BY periodo",
-            (fmt, *args_esp, *args_centro, *((fmt, *valores_periodos) if seleccion else ())),
+            (fmt, *parametros),
         )
         crudo = cur.fetchall()
         # El cupo gratuito se calcula con producción Y desarrollo juntos,
         # antes del filtro visual: es compartido por número emisor y mes.
-        if claves_servicio and tiene_msgid:
-            marcadores = ", ".join("%s" for _ in claves_servicio)
-            cur.execute(
-                "SELECT le.id, le.wa_phone_id, le.centro_codigo, le.area_id, le.envio_id, le.tabla_pacientes,"
-                " COALESCE(le.entregado_en, le.fecha_hora) AS fecha_entrega,"
-                " (SELECT e.area_id FROM envios e WHERE e.id = le.envio_id) AS area_lote,"
-                " (SELECT e.base_datos FROM envios e WHERE e.id = le.envio_id) AS base_lote"
-                " FROM log_envios le"
-                " WHERE le.estado_envio = 'enviado'"
-                " AND le.estado_whatsapp IN ('delivered', 'read')"
-                " AND le.whatsapp_message_id IS NOT NULL"
-                f" AND le.plantilla_clave IN ({marcadores})",
-                tuple(claves_servicio),
-            )
-            entregas_servicio = list(cur.fetchall())
-            # La asignación gratuito/pagado se calcula primero sobre todos los
-            # emisores y después se filtra para no reiniciar la cuota al cambiar
-            # de vista. Un número comercial tiene su propio cupo mensual.
-        else:
-            entregas_servicio = []
+        entregas_servicio = _entregas_servicio_costos(cur, claves_servicio) if tiene_msgid else []
 
     periodos: dict[str, dict] = {}
     tot = {"mensajes": 0, "costo": 0.0, "por_categoria": {c: 0 for c in _CATS}}
@@ -13051,19 +13172,7 @@ def estadisticas_costos(granularidad: str = Query("mes"), area_id: int | None = 
         tot["por_categoria"][cat] += n
 
     if categoria in (None, "service"):
-        for r, gratis in clasificar_entregas_servicio(entregas_servicio):
-            if centro != "todos" and r.get("centro_codigo") != centro:
-                continue
-            es_dev = (r.get("base_lote") == "pacientes_dev" or
-                      (not r.get("base_lote") and r.get("tabla_pacientes") == "pacientes_dev"))
-            if (base == "desarrollo") != es_dev:
-                continue
-            if esp and (r.get("area_id") or r.get("area_lote")) != esp["id"]:
-                continue
-            fecha = r["fecha_entrega"]
-            per = fecha.strftime(fmt)
-            if seleccion and per not in seleccion:
-                continue
+        for r, gratis, fecha, per in _servicio_filtrado(entregas_servicio, centro, base, esp, fmt, seleccion):
             p = periodos.setdefault(per, _nuevo_periodo(per))
             p["mensajes"] += 1
             p["por_categoria"]["service"] += 1

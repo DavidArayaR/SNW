@@ -537,7 +537,7 @@ const estadoCalendarioCostos = {
   seleccion: { dia: new Set(), mes: new Set(), anio: new Set() },
 };
 let catCostos = localStorage.getItem("snw_cat_costos") || "todas";
-if (["todas", "marketing", "service"].indexOf(catCostos) === -1) {
+if (!["todas", "marketing", "service", "utility", "authentication"].includes(catCostos)) {
   catCostos = "todas";
 }
 
@@ -794,15 +794,65 @@ async function actualizarTarifas() {
   }
 }
 
+function filtrosCostos() {
+  const qsCat = catCostos !== "todas" ? `&categoria=${encodeURIComponent(catCostos)}` : "";
+  const qsPeriodos = filtroCalendarioCostos
+    ? `&periodos=${encodeURIComponent(filtroCalendarioCostos.valores.join(","))}` : "";
+  return `granularidad=${granCostos}${qsEspEst()}${qsCat}${qsPeriodos}`;
+}
+
+const csvCostos = $("#btnCsvCostos");
+const conversionCostos = $("#conversionCostos");
+csvCostos?.addEventListener("click", () => descargarCostos());
+conversionCostos?.addEventListener("submit", evento => {
+  evento.preventDefault();
+  descargarCostos($("#cambioCostos").value);
+});
+
+async function descargarCostos(cambio) {
+  if (csvCostos.disabled) return;
+  const filtros = filtrosCostos();
+  csvCostos.disabled = conversionCostos.querySelector("button").disabled = true;
+  csvCostos.querySelector("i").className = "fa-solid fa-spinner fa-spin";
+  try {
+    const conversion = cambio ? `&cambio=${encodeURIComponent(cambio)}` : "";
+    const res = await fetch(`api/estadisticas/costos.csv?${filtros}${conversion}`, {
+      headers: authHeaders(), cache: "no-store",
+    });
+    if (res.status === 401) { window.snwSesionExpirada(); return; }
+    if (res.status === 409 && filtros === filtrosCostos()) {
+      conversionCostos.hidden = false;
+      $("#cambioCostos").focus();
+      return;
+    }
+    if (!res.ok) {
+      const datos = await res.json().catch(() => ({}));
+      throw new Error(typeof datos.detail === "string" ? datos.detail : "No se pudo descargar el CSV de costos.");
+    }
+    const url = URL.createObjectURL(await res.blob());
+    const enlace = document.createElement("a");
+    enlace.href = url;
+    enlace.download = "costos_whatsapp.csv";
+    document.body.append(enlace);
+    enlace.click();
+    enlace.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    conversionCostos.hidden = true;
+  } catch (error) {
+    toast(error.message, "error");
+  } finally {
+    csvCostos.disabled = conversionCostos.querySelector("button").disabled = false;
+    csvCostos.querySelector("i").className = "fa-solid fa-download";
+  }
+}
+
 async function cargarCostos(gran) {
+  if (conversionCostos) conversionCostos.hidden = true;
   granCostos = filtroCalendarioCostos?.modo || gran;
   const solicitud = ++solicitudCostos;
   const inicioCarga = iniciarCargaEstadisticas();
   try {
-    const qsCat = catCostos !== "todas" ? `&categoria=${encodeURIComponent(catCostos)}` : "";
-    const qsPeriodos = filtroCalendarioCostos
-      ? `&periodos=${encodeURIComponent(filtroCalendarioCostos.valores.join(","))}` : "";
-    const res = await fetch(`api/estadisticas/costos?granularidad=${granCostos}${qsEspEst()}${qsCat}${qsPeriodos}`, {
+    const res = await fetch(`api/estadisticas/costos?${filtrosCostos()}`, {
       headers: authHeaders(), cache: "no-store",
     });
     if (res.status === 401) { window.snwSesionExpirada(); return; }

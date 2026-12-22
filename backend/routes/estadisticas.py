@@ -1,6 +1,7 @@
 from ._registry import crear_router
 
 RUTAS = (
+    ("/api/estadisticas/costos.csv", "GET", "descargar_costos_csv", None),
     ("/api/estadisticas", "GET", "estadisticas", None), ("/api/estadisticas/envios", "GET", "estadisticas_envios", None),
     ("/api/estadisticas/botones", "GET", "estadisticas_botones", None),
     ("/api/estadisticas/campanas", "GET", "listar_envios_estadisticas", None),

@@ -11,7 +11,7 @@
   <link rel="stylesheet" href="css/componentes.css?v=historial-carga1">
   <link rel="stylesheet" href="css/layout.css?v=navcolor1">
   <link rel="stylesheet" href="css/admin.css?v=tokens1">
-  <link rel="stylesheet" href="css/estadisticas.css?v=tabla-botones-legible1">
+  <link rel="stylesheet" href="css/estadisticas.css?v=costos-csv1">
   <link rel="stylesheet" href="css/calendario.css?v=base1">
   <link rel="stylesheet" href="css/refinamiento.css?v=merge-frontend1">
   <link rel="stylesheet" href="css/estilo-nuevo.css?v=ui-unslop1">
@@ -149,10 +149,22 @@
               <select id="selCatCostos" class="badge badge--select" aria-label="Categoría">
                 <option value="todas">Todas</option>
                 <option value="marketing">Marketing</option>
+                <option value="utility">Utilidad</option>
+                <option value="authentication">Autenticación</option>
                 <option value="service">Servicio</option>
               </select>
+              <button id="btnCsvCostos" class="btn btn--ghost" type="button">
+                <i class="fa-solid fa-download" aria-hidden="true"></i> Descargar costos CSV
+              </button>
             </div>
           </div>
+          <form id="conversionCostos" class="costos-cabecera" hidden>
+            <label for="cambioCostos">Hay costos en dólares. Indica el valor de 1 USD en pesos chilenos.</label>
+            <div class="costos-filtros">
+              <input id="cambioCostos" type="number" min="0.000001" max="1000000" step="0.000001" required placeholder="CLP por USD">
+              <button class="btn btn--primary" type="submit">Convertir y descargar</button>
+            </div>
+          </form>
 
           <div class="grafico-barras" id="costosBarras"></div>
           <div class="costos-resumen" id="costosTotal"></div>
@@ -283,7 +295,7 @@
   <script src="js/layout.js?v=reservo-nav2"></script>
   <script src="js/pass-toggle.js"></script>
   <script src="js/estadisticas-campana.js?v=respondieron1"></script>
-  <script src="js/estadisticas.js?v=respondieron1"></script>
+  <script src="js/estadisticas.js?v=costos-csv1"></script>
   <script>
     if (window.snwCargarEstadisticas) window.snwCargarEstadisticas();
   </script>

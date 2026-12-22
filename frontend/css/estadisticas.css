@@ -346,6 +346,8 @@ details[open] > summary > .stats-campanas__desplegar { transform: rotate(180deg)
   border-top: 1px solid var(--borde);
 }
 .costos-cabecera h3 { margin: 0; font-size: 1rem; }
+.costos-cabecera[hidden] { display: none; }
+#cambioCostos { width: 10rem; }
 .costos-cat { font-size: .85rem; font-weight: 600; color: var(--texto); white-space: nowrap; }
 /* Categoría y calendario juntos; el select se encoge en pantallas angostas. */
 .costos-filtros {
