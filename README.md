@@ -295,8 +295,8 @@ con la **WhatsApp Business Cloud API** de Meta (v26.0).
 
 ## Clínicas y números emisores de WhatsApp
 
-SNW incluye cinco centros: `SMPT` (Salud Mental Para Todos), `MS` (Centro Mentalidad Saludable),
-`PS` (PROSALUD), `CP` (Centro Psiquiatrico Huerfanos) y `VS` (VIDA Y SALUD). Se pueden añadir
+SNW incluye tres centros, `SMPT` (Salud Mental Para Todos), `MS` (Centro Mentalidad Saludable)
+y `VS` (VIDA Y SALUD). Se pueden añadir
 otros desde Configuración. Cada clínica guarda en `configuracion` su número visible,
 Phone Number ID, WABA ID, Access Token y Verify Token propios con el prefijo
 `<CODIGO>_WSP_`; por ejemplo, `SMPT_WSP_ACCESS_TOKEN` y `SMPT_WSP_VERIFY_TOKEN`.
@@ -1190,7 +1190,7 @@ volver a procesarlo.
 3. Añade y verifica el **número de teléfono** del negocio.
 4. En **Configuración → Clínicas**, completa para cada clínica el número emisor,
    `Phone Number ID` y `WABA ID`. Para SMPT, configura también
-   `SMPT_CRM_PHONE_NUMBER` si usarás el botón de derivación. Repite para MS, PS, CP y VS.
+   `SMPT_CRM_PHONE_NUMBER` si usarás el botón de derivación. Repite para MS y VS.
    Cada WABA debe dar acceso al token propio de su clínica y tener sus plantillas aprobadas.
 5. En **Configuración → Clínicas**, guarda el App ID de Meta de cada centro
    (si usará plantillas con encabezado) y un Access Token propio con acceso a su WABA.
@@ -1347,7 +1347,7 @@ eliminada pierde la sesión.
   cuenta» ya no tiene un campo para editar ese correo; ver más abajo.
 - Si la olvida, **«¿Olvidaste tu contraseña?»** en el login pide el correo; llega un enlace
   (`{url_base}/reset.html?token=…`) con un token de **2 horas** al correo de recuperación de
-  la cuenta, desde `correo_emisor` (p. ej. `no-reply@somosprosalud.cl`). El enlace es de un
+  la cuenta, desde `correo_emisor` (p. ej. `no-reply@example.com`). El enlace es de un
   solo uso y, al usarlo, cierra las sesiones de esa cuenta.
 - Las cuentas registradas con correo lo tienen como correo de recuperación por defecto (se
   usa el mismo para el aviso de cambio de contraseña y para «Olvidé mi contraseña»).

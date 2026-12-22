@@ -7,8 +7,6 @@ from contextvars import ContextVar
 CENTROS = {
     "SMPT": "Salud Mental Para Todos",
     "MS": "Centro Mentalidad Saludable",
-    "PS": "PROSALUD",
-    "CP": "Centro Psiquiatrico Huerfanos",
     "VS": "VIDA Y SALUD",
 }
 
