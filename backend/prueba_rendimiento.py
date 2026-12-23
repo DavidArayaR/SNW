@@ -167,7 +167,7 @@ def probar(conectar):
         cur.execute("CREATE TABLE envios_programados (id INT PRIMARY KEY,estado TEXT,job_id TEXT,motivo TEXT)")
         campos = ("envio_id paciente_id nombre_paciente numero_telefono mensaje plantilla_clave estado_envio "
                   "descripcion_error whatsapp_message_id estado_whatsapp area_id tabla_pacientes wa_phone_id "
-                  "centro_codigo numero_emisor").split()
+                  "centro_codigo numero_emisor cm_prueba cm_precio cm_categoria cm_fecha").split()
         cur.execute("CREATE TABLE log_envios (" + ",".join(c+" TEXT" for c in campos) + ")")
         filas = [dict(id=i, telefono=f"+569{i:08d}") for i in range(1, 50001)]
         cur.executemany("INSERT INTO pacientes_dev(id,nombre,apellido,telefono) VALUES (%s,'Test','SNW',%s)",
@@ -289,18 +289,35 @@ def probar(conectar):
         def verificar(clave):
             return habilitado(1, filas[0]["telefono"], "produccion", "pacientes_promo",
                               emisor, clave_unica=clave)
+        def reservar(incluir=False, clave="promo"):
+            body = main.ProgCrearIn(plantilla_id=1, limite=2, programado_para="2030-01-01T10:00",
+                                    incluir_otras_plantillas=incluir)
+            seleccion = main._clave_unica_envio(body, {"clave": clave}, "produccion")
+            return [r["id"] for r in main._preelegir_pacientes_prog(
+                "pacientes_promo", "produccion", "produccion", 3, cur=cur,
+                emisor=emisor, clave_unica=seleccion)]
+        def revalidar():
+            vivos, _ = main._revivir_destinatarios_prog(
+                "pacientes_promo", "produccion", "produccion", [1, 150], emisor=emisor, clave_unica="promo")
+            return [r["id"] for r in vivos]
+        assert reservar() == reservar(True, "demo") == [150]
+        assert reservar(True) == [1, 150]  # 201 tiene otra reserva activa.
         assert contar(None) == contar("demo") == (3, 2, 1)
         assert contar("promo") == (3, 3, 1)
         assert not verificar(None) and not verificar("demo") and verificar("promo")
         cur.execute("UPDATE pacientes_promo SET whatsapp_opt_out=1 WHERE id=1")
+        assert reservar(True) == revalidar() == [150]
         assert not verificar("promo") and contar("promo") == (3, 2, 1)
         cur.execute("UPDATE pacientes_promo SET whatsapp_opt_out=0, estado='enviado' WHERE id=1")
+        assert reservar(True) == revalidar() == [1, 150]
         assert verificar("promo") and contar("promo") == (3, 3, 1)
         assert not verificar(None) and not verificar("demo") and contar("demo") == (3, 2, 1)
         cur.execute("UPDATE pacientes_promo SET estado='error' WHERE id=1")
+        assert reservar(True) == revalidar() == [150]
         assert not verificar("promo") and contar("promo") == (3, 2, 1)
         cur.execute("UPDATE pacientes_promo SET estado='enviado' WHERE id=1")
         cur.execute("UPDATE log_envios SET plantilla_clave='promo' WHERE whatsapp_message_id=%s", (mid,))
+        assert reservar(True) == revalidar() == [150]
         assert not verificar("promo") and contar("promo") == (3, 2, 1)
         print("OK pendientes y enviados con otras plantillas, reservas, bajas y control del último momento")
         print("OK búsqueda por índice en historial y reservas")

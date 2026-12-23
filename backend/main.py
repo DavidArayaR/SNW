@@ -8347,7 +8347,7 @@ def iniciar_envio(body: EnvioIn, background_tasks: BackgroundTasks,
                        + from_pacientes(amb_q, tabla=t, incluir_reservas=False))
 
         cond = []
-        clave_unica = _clave_unica_manual(body, plantilla, amb, sesion.get("programado_id"))
+        clave_unica = _clave_unica_envio(body, plantilla, amb)
         params = _parametros_envio_anterior(emisor, clave_unica)
         params["programado_id"] = sesion.get("programado_id") or 0
         cond.append("NOT " + reservas_programadas.existe_reserva_sql(
@@ -8784,13 +8784,13 @@ def confirmar_envio(token: str, background_tasks: BackgroundTasks, sesion: dict 
 """)
 
 
-def _clave_unica_manual(body, plantilla, ambiente, programado=False):
-    """La excepción es optativa y solo se aplica al envío manual seleccionado."""
+def _clave_unica_envio(body, plantilla, ambiente):
+    """Permite otros envíos previos, manteniendo el bloqueo de la misma plantilla."""
     if not body.incluir_otras_plantillas:
         return None
     clave = (plantilla or {}).get("clave")
-    if programado or ambiente != "produccion" or not clave or not clave.strip():
-        raise HTTPException(422, detail="Elige una plantilla y una base de producción para el envío manual.")
+    if ambiente != "produccion" or not clave or not clave.strip():
+        raise HTTPException(422, detail="Elige una plantilla y una base de producción.")
     return clave
 
 
@@ -8951,8 +8951,7 @@ def contar_destinatarios(body: DestinosIn, sesion: dict = Depends(exigir("mensaj
         raise HTTPException(422, detail="Selecciona el centro emisor de la plantilla.")
     total, elegibles, reservados = _contar_elegibles_tabla(
         t, amb_q, amb, lista_id, emisor_elegibilidad, body.tratamientos,
-        clave_unica=_clave_unica_manual(body, plantilla_preview, amb,
-                                        body.prevision_programado or body.programado_para))
+        clave_unica=_clave_unica_envio(body, plantilla_preview, amb))
     libres = max(0, elegibles - reservados)
 
     costo = None
@@ -9230,6 +9229,7 @@ MAX_PROG_ACTIVOS_POR_CREADOR = 30
 
 
 class ProgCrearIn(BaseModel):
+    incluir_otras_plantillas: bool = False
     area_id: int | None = None
     ambiente: str | None = None  # legacy cuando no hay area
     plantilla_id: int
@@ -9250,7 +9250,7 @@ class ProgCrearIn(BaseModel):
 
 def _preelegir_pacientes_prog(t: str, amb: str, amb_q: str, n: int, cur=None,
                               reservo_lista_id: int | None = None, emisor: dict | None = None,
-                              tratamientos=()) -> list[dict]:
+                              tratamientos=(), *, clave_unica=None) -> list[dict]:
     """Primeros N pacientes libres: sin opt-out ni baja y no preelegidos por
     otro programado activo. En desarrollo se permite cualquier estado; en
     producción excluye errores y envíos previos. Orden estable por id.
@@ -9270,7 +9270,7 @@ def _preelegir_pacientes_prog(t: str, amb: str, amb_q: str, n: int, cur=None,
     if not solo_pruebas and columna_existe(t, "estado", amb_q):
         cond.append("p.estado <> 'error'")
     if not solo_pruebas and emisor:
-        cond.append(_condicion_sin_envio_anterior())
+        cond.append(_condicion_sin_envio_anterior(clave_unica=clave_unica))
     if columna_existe(t, "whatsapp_opt_out", amb_q):
         cond.append("p.whatsapp_opt_out = 0")
     if columna_existe(t, "respuesta", amb_q):
@@ -9279,7 +9279,7 @@ def _preelegir_pacientes_prog(t: str, amb: str, amb_q: str, n: int, cur=None,
         reservas_programadas.telefono_sql("p.telefono")))
     params = {}
     if not solo_pruebas and emisor:
-        params.update(_parametros_envio_anterior(emisor))
+        params.update(_parametros_envio_anterior(emisor, clave_unica))
     _filtrar_tratamientos_reservo(cond, params, tratamientos, tabla=t, ambiente=amb_q)
     where = (" WHERE " + " AND ".join(cond)) if cond else ""
     sql = (f"SELECT p.id, p.nombre, p.apellido, p.telefono FROM {t} p{where}"
@@ -9325,7 +9325,8 @@ def _liberar_destinatarios_prog(prog_id: int) -> None:
 
 
 def _revivir_destinatarios_prog(tabla: str, amb: str, amb_q: str,
-                                 ids: list[int], reservo_lista_id: int | None = None, emisor: dict | None = None) -> tuple[list[dict], list[dict]]:
+                                 ids: list[int], reservo_lista_id: int | None = None, emisor: dict | None = None,
+                                 *, clave_unica=None) -> tuple[list[dict], list[dict]]:
     """Revalida lista congelada: producción excluye errores y envíos previos;
     desarrollo permite cualquier estado. En ambos casos excluye bajas/opt-out."""
     if not ids:
@@ -9350,8 +9351,8 @@ def _revivir_destinatarios_prog(tabla: str, amb: str, amb_q: str,
         if columna_existe(tabla, "estado", amb_q):
             cond.append("p.estado <> 'error'")
         if emisor:
-            args.update(_parametros_envio_anterior(emisor))
-            cond.append(_condicion_sin_envio_anterior())
+            args.update(_parametros_envio_anterior(emisor, clave_unica))
+            cond.append(_condicion_sin_envio_anterior(clave_unica=clave_unica))
     with conectar(amb) as conn, conn.cursor() as cur:
         cur.execute(
             f"SELECT {', '.join(cols)} FROM {tabla} p WHERE " + " AND ".join(cond),
@@ -9457,6 +9458,7 @@ def _prog_a_respuesta(f: dict, sesion: dict, preelegidos: int | None = None, *, 
         "ambiente": f.get("ambiente") or "produccion",
         "plantilla_id": f.get("plantilla_id"), "plantilla": f.get("plantilla_nombre") or "",
         "limite": f.get("limite"), "preelegidos": preelegidos,
+        "incluir_otras_plantillas": bool(f.get("incluir_otras_plantillas")),
         "programado_para": f["programado_para"].strftime("%d-%m-%Y %H:%M") if f.get("programado_para") else "",
         "estado": f.get("estado"), "creador": f.get("creador") or "",
         "creador_nombre": f.get("creador_nombre") or "",
@@ -9587,7 +9589,13 @@ def crear_programado(body: ProgCrearIn, sesion: dict = Depends(exigir("mensajeri
     # Tope real: elegibles libres (en desarrollo incluye todos los estados),
     # sin repetir destinatarios ya reservados ni superar el cupo de Meta.
     amb_q = "produccion" if esp is not None else amb
-    _, elegibles, reservados = _contar_elegibles_tabla(tabla, amb_q, amb, lista_id, emisor, body.tratamientos)
+    plantilla = _validar_plantilla_programable(
+        next((p for p in leer_plantillas() if p["id"] == body.plantilla_id), None),
+        esp["id"] if esp else None, lista_reservo=bool(lista_reservo))
+    _exigir_emisor_de_plantilla(plantilla, emisor["codigo"], body.area_id)
+    clave_unica = _clave_unica_envio(body, plantilla, amb)
+    _, elegibles, reservados = _contar_elegibles_tabla(
+        tabla, amb_q, amb, lista_id, emisor, body.tratamientos, clave_unica=clave_unica)
     libres = max(0, elegibles - reservados)
     etiqueta_elegibles = ("pacientes de prueba elegibles" if amb == "desarrollo"
                           else "pacientes elegibles")
@@ -9624,10 +9632,6 @@ def crear_programado(body: ProgCrearIn, sesion: dict = Depends(exigir("mensajeri
             f"El límite no puede superar los {libres} {etiqueta_elegibles} libres de la base de "
             f"datos. Usa {tope} o menos, o déjalo vacío para enviar a todos."))
 
-    plantilla = _validar_plantilla_programable(
-        next((p for p in leer_plantillas() if p["id"] == body.plantilla_id), None),
-        esp["id"] if esp else None, lista_reservo=bool(lista_reservo))
-    _exigir_emisor_de_plantilla(plantilla, emisor["codigo"], body.area_id)
     if lista_reservo and not mismo_centro(plantilla.get("centro_codigo"), lista_reservo["clinica_codigo"]):
         raise HTTPException(422, detail="La clínica de la plantilla y la lista Reservo no coincide.")
     # La muestra de Meta (hello_world) solo se puede probar en desarrollo.
@@ -9671,7 +9675,7 @@ def crear_programado(body: ProgCrearIn, sesion: dict = Depends(exigir("mensajeri
                 raise HTTPException(409, detail="Hay otro envío reservando pacientes. Inténtalo de nuevo.")
             preelegidos = _preelegir_pacientes_prog(
                 tabla, amb, amb_q, n_preelegir, cur=cur, reservo_lista_id=lista_id,
-                emisor=emisor, tratamientos=body.tratamientos)
+                emisor=emisor, tratamientos=body.tratamientos, clave_unica=clave_unica)
             if len(preelegidos) != n_preelegir:
                 conn.rollback()
                 raise HTTPException(422, detail=(
@@ -9679,12 +9683,12 @@ def crear_programado(body: ProgCrearIn, sesion: dict = Depends(exigir("mensajeri
             cur.execute(
                 "INSERT INTO envios_programados (area_id, reservo_lista_id, tabla, ambiente, plantilla_id, plantilla_nombre,"
                 " limite, programado_para, estado, creador, creador_nombre, decidido_por, token,"
-                " centro_codigo, wa_phone_id, numero_emisor)"
-                " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                " centro_codigo, wa_phone_id, numero_emisor, incluir_otras_plantillas)"
+                " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
                 (esp["id"] if esp else None, lista_id, tabla, amb, plantilla["id"], plantilla.get("nombre") or "",
                  limite, cuando.strftime("%Y-%m-%d %H:%M"), estado, creador,
                  (sesion.get("nombre") or "Usuario"), (creador if directo else ""), token,
-                 emisor["codigo"], emisor["phoneNumberId"], emisor["phoneNumber"]),
+                 emisor["codigo"], emisor["phoneNumberId"], emisor["phoneNumber"], body.incluir_otras_plantillas),
             )
             prog_id = cur.lastrowid
             cur.executemany(
@@ -9717,6 +9721,7 @@ def crear_programado(body: ProgCrearIn, sesion: dict = Depends(exigir("mensajeri
                             plantilla_texto=plantilla.get("texto") or "",
                             tabla_nombre=amb,
                             plantilla_clave=plantilla.get("clave") or "",
+                            incluir_otras_plantillas=body.incluir_otras_plantillas,
                             total=len(preelegidos),
                             cupo_meta=info_limite)
     return {"ok": True, "id": prog_id, "estado": estado, "preelegidos": len(preelegidos)}
@@ -9726,7 +9731,8 @@ def _enviar_correo_prog(destinatarios: list, prog_id: int, plantilla_nombre: str
                         area_nombre: str, cuando_txt: str, limite: int | None,
                         solicitante: str, token: str, plantilla_texto: str = "",
                         tabla_nombre: str = "", plantilla_clave: str = "",
-                        total: int | None = None, cupo_meta: dict | None = None) -> bool:
+                        total: int | None = None, cupo_meta: dict | None = None,
+                        incluir_otras_plantillas: bool = False) -> bool:
     """Aviso a supervisores del area: confirman/rechazan con enlaces por token.
     Mismo cuerpo que el correo del envío manual; lo único que cambia es la línea
     «Tipo de envío», que dice Programado y la fecha programada."""
@@ -9757,7 +9763,8 @@ def _enviar_correo_prog(destinatarios: list, prog_id: int, plantilla_nombre: str
         solicitante=solicitante,
         tipo="Programado",
         tipo_detalle=(f" para el <strong>{_html.escape(cuando_txt)}</strong>{limite_txt}."
-                      " Si no se confirma antes de la fecha, el envío no se ejecuta."),
+                      + (" Incluye pacientes que recibieron otras plantillas." if incluir_otras_plantillas else "")
+                      + " Si no se confirma antes de la fecha, el envío no se ejecuta."),
         base_nombre=base_nombre,
         total=total,
         plantilla_nombre=plantilla_nombre,
@@ -10180,9 +10187,11 @@ def _ejecutar_programado(f: dict) -> None:
         _marcar_prog(f["id"], "error", motivo)
         _avisar_creador_prog(f, motivo)
         return
+    incluir_otras = bool(f.get("incluir_otras_plantillas"))
     vivos, excluidos = _revivir_destinatarios_prog(
         f.get("tabla") or nombre_base(amb_prog), amb_prog, amb_q,
-        [p["id"] for p in cohorte], f.get("reservo_lista_id"), emisor)
+        [p["id"] for p in cohorte], f.get("reservo_lista_id"), emisor,
+        clave_unica=plantilla.get("clave") if incluir_otras else None)
     if not vivos:
         motivo = (f"Los {len(cohorte)} destinatarios preelegidos ya no son elegibles. "
                   "Revisa los envíos anteriores, las bajas y el estado de la base.")
@@ -10192,6 +10201,7 @@ def _ejecutar_programado(f: dict) -> None:
 
     body = EnvioIn(
         ambiente=amb_prog,
+        incluir_otras_plantillas=incluir_otras,
         plantilla_id=f["plantilla_id"],
         area_id=f.get("area_id"),
         limite=len(vivos),

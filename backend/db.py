@@ -1302,6 +1302,7 @@ def asegurar_tabla_config() -> None:
                 "  ambiente VARCHAR(12) NOT NULL DEFAULT 'produccion',"
                 "  plantilla_id INT NOT NULL,"
                 "  plantilla_nombre VARCHAR(150) NOT NULL DEFAULT '',"
+                "  incluir_otras_plantillas TINYINT(1) NOT NULL DEFAULT 0,"
                 "  limite INT NULL,"
                 "  programado_para DATETIME NOT NULL,"
                 "  estado VARCHAR(12) NOT NULL DEFAULT 'pendiente',"
@@ -1325,6 +1326,10 @@ def asegurar_tabla_config() -> None:
             )
             if not (cur.fetchone() or {}).get("n"):
                 cur.execute("ALTER TABLE envios_programados ADD COLUMN reservo_lista_id INT NULL AFTER area_id")
+            cur.execute("SHOW COLUMNS FROM envios_programados LIKE 'incluir_otras_plantillas'")
+            if not cur.fetchone():
+                cur.execute("ALTER TABLE envios_programados ADD COLUMN incluir_otras_plantillas"
+                            " TINYINT(1) NOT NULL DEFAULT 0")
             cur.execute("SELECT COUNT(*) AS n FROM information_schema.STATISTICS"
                         " WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='envios_programados'"
                         " AND INDEX_NAME='idx_prog_reservo_lista'")

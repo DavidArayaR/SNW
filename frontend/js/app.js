@@ -1172,6 +1172,7 @@ function actualizarPasosProg() {
   }
   if (selA) selA.disabled = !paso1;
   if ($("#checkBasesClinicaProg")) $("#checkBasesClinicaProg").disabled = !paso1 || progCreando;
+  if ($("#checkOtrasPlantillasProg")) $("#checkOtrasPlantillasProg").disabled = !paso2 || progCreando;
   $("#selProgCentro").disabled = true;
   if (inpF) inpF.disabled = !pasoCentro;
   const btnDia = document.getElementById("btnProgDia");
@@ -4108,6 +4109,10 @@ function aplicarCupoProg() {
 
 // Se consulta al elegir área (o al abrir la pestaña con una ya elegida). Una
 // sola vez por área: los refrescos de la lista no vuelven a preguntar.
+function incluirOtrasPlantillasProg() {
+  return !$("#opcionOtrasPlantillasProg").hidden && $("#checkOtrasPlantillasProg").checked;
+}
+
 async function cargarCupoProg(forzar = false) {
   const selBase = $("#selProgBase");
   if (!selBase) return;
@@ -4116,9 +4121,15 @@ async function cargarCupoProg(forzar = false) {
   const listaReservoId = idListaReservo(base);
   const areaId = base.startsWith("esp:") ? Number(base.slice(4)) : "";
   const ambiente = areaId || listaReservoId != null ? "produccion" : base;
+  const otras = $("#checkOtrasPlantillasProg");
+  const seleccion = JSON.stringify([base, tplSelId]);
+  $("#opcionOtrasPlantillasProg").hidden = !tplSelId || ambiente !== "produccion";
+  if (otras.dataset.seleccion !== seleccion) otras.checked = false;
+  otras.dataset.seleccion = seleccion;
+  const incluir = incluirOtrasPlantillasProg();
   const fechaHora = $("#inpProgFecha")?.value || "";
   const fecha = fechaHora.slice(0, 10);
-  const key = `${base}|${fechaHora}|${tplSelId || ""}|${$("#selProgCentro")?.value || ""}`;
+  const key = `${base}|${fechaHora}|${tplSelId || ""}|${$("#selProgCentro")?.value || ""}|${incluir}`;
   if (!forzar && key === progCupoKey) { aplicarCupoProg(); return; }
   const consulta = ++progCupoConsulta;
   progCupoKey = key;
@@ -4127,7 +4138,7 @@ async function cargarCupoProg(forzar = false) {
   actualizarPasosProg();
   if (!base) return;
   try {
-    const cuerpo = { ambiente, prevision_programado: true, tratamientos };
+    const cuerpo = { ambiente, prevision_programado: true, tratamientos, incluir_otras_plantillas: incluir };
     cuerpo.centro = $("#selProgCentro")?.value || null;
     if (areaId) cuerpo.area_id = areaId;
     if (listaReservoId != null) {
@@ -4388,6 +4399,7 @@ document.addEventListener("keydown", (e) => {
 });
 
 const selProgBaseEl = $("#selProgBase");
+$("#checkOtrasPlantillasProg")?.addEventListener("change", () => cargarCupoProg(true));
 if (selProgBaseEl) selProgBaseEl.addEventListener("change", () => {
   cargarCupoProg();
   actualizarPasosProg();
@@ -4613,6 +4625,7 @@ function progItemHtml(p) {
     ` · Emisor: ${escaparHtml(p.centro || "Emisor histórico no identificado")}` +
     (p.numero_emisor ? ` (${escaparHtml(p.numero_emisor)})` : "") +
     (p.limite ? ` · límite ${p.limite}` : "") +
+    (p.incluir_otras_plantillas ? " · Incluye pacientes que recibieron otras plantillas" : "") +
     (p.creador_nombre ? ` · por ${escaparHtml(p.creador_nombre)}` : "") + decided + `</div>` +
     motivo + costo + listaDest +
     (botones ? `<div class="prog-item__acciones">${botones}</div>` : "") +
@@ -4719,6 +4732,7 @@ async function programarEnvio() {
       body: JSON.stringify({ ambiente, ...(areaId != null ? { area_id: areaId } : {}),
         ...(listaReservoId != null ? { reservo_lista_id: listaReservoId } : {}),
         tratamientos: tratamientosEnvio("#tratamientosProg", base),
+        incluir_otras_plantillas: incluirOtrasPlantillasProg(),
         plantilla_id: tpl.id, centro: centro.codigo, programado_para: inpF.value, limite }),
     });
     const data = await res.json().catch(() => ({}));
@@ -4731,6 +4745,7 @@ async function programarEnvio() {
       ? `Envío programado: ${cuantos} paciente(s) preelegidos, pendiente de aprobación de un superior.`
       : `Envío programado: ${cuantos} paciente(s) preelegidos.`, "ok");
     inpF.value = "";
+    $("#checkOtrasPlantillasProg").checked = false;
     diaProgSeleccionado = "";
     horaProgSeleccionada = "";
     minutoProgSeleccionado = "";
