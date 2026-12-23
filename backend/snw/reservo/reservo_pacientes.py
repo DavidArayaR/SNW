@@ -708,6 +708,7 @@ def previsualizar_base_contactos(job_id: int, nombre_personalizado: str,
                                  ahora: dt.datetime | None = None) -> dict:
     """Resumen de la cohorte ya sincronizada; no vuelve a consultar Reservo."""
     from snw.pacientes.telefono import normalizar_telefono
+    from snw.seguridad.supresion import revisar_telefonos
 
     with _db() as conn, conn.cursor() as cur:
         job = _obtener_job_base(cur, job_id)
@@ -719,7 +720,9 @@ def previsualizar_base_contactos(job_id: int, nombre_personalizado: str,
             " WHERE sp.job_id=%s", (int(job_id),),
         )
         telefonos = [str(row.get("paciente_telefono") or "").strip() for row in cur.fetchall()]
-    validos = sum(bool(normalizar_telefono(tel)) for tel in telefonos)
+        validos = [n for tel in telefonos if (n := normalizar_telefono(tel))]
+        with revisar_telefonos(cur, set(validos), bloquear=False) as bloqueados:
+            excluidos = sum(n in bloqueados for n in validos)
     tratamientos, tratamiento_texto = _detalle_tratamientos(job)
     return {
         **nombre,
@@ -730,7 +733,9 @@ def previsualizar_base_contactos(job_id: int, nombre_personalizado: str,
         "fecha_desde": str(job["fecha_desde"]),
         "fecha_hasta": str(job["fecha_hasta"]),
         "total": len(telefonos),
-        "telefonos_validos": validos,
+        "telefonos_validos": len(validos),
+        "bloqueados": excluidos,
+        "para_guardar": len(validos) - excluidos,
         "sin_telefono": sum(not tel for tel in telefonos),
         "telefonos_invalidos": sum(bool(tel) and not normalizar_telefono(tel) for tel in telefonos),
     }
@@ -739,6 +744,7 @@ def previsualizar_base_contactos(job_id: int, nombre_personalizado: str,
 def guardar_base_contactos(job_id: int, nombre_personalizado: str, creado_por: str,
                            ahora: dt.datetime | None = None) -> dict:
     """Guarda una lista lógica y su cohorte en tablas fijas, sin tabla dinámica."""
+    from snw.seguridad.supresion import revisar_telefonos
     lock_name = "snw-reservo-listas"
     with _db() as conn, conn.cursor() as cur:
         cur.execute("SELECT GET_LOCK(%s, 0) AS adquirido", (lock_name,))
@@ -790,21 +796,30 @@ def guardar_base_contactos(job_id: int, nombre_personalizado: str, creado_por: s
             valores = _valores_pacientes_lista(lista_id, pacientes)
             if not valores:
                 raise ValueError("La consulta no contiene pacientes con teléfono chileno válido.")
-            for inicio in range(0, len(valores), 1000):
-                cur.executemany(
-                    "INSERT INTO reservo_lista_pacientes"
-                    " (lista_id,paciente_id,cliente_uuid,nombre,apellido,telefono,telefono_valido,"
-                    "tratamiento_ultima_atencion,fecha_ultima_atencion,estado,consentimiento_verificado)"
-                    " VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,'pendiente',1)",
-                    valores[inicio:inicio+1000],
-                )
+            validos = len(valores)
+            with revisar_telefonos(cur, {v[5] for v in valores}, bloquear=True) as bloqueados:
+                valores = [v for v in valores if v[5] not in bloqueados]
+                if not valores:
+                    raise ValueError("Todos los teléfonos válidos tienen una baja o bloqueo vigente.")
+                for inicio in range(0, len(valores), 1000):
+                    cur.executemany(
+                        "INSERT INTO reservo_lista_pacientes"
+                        " (lista_id,paciente_id,cliente_uuid,nombre,apellido,telefono,telefono_valido,"
+                        "tratamiento_ultima_atencion,fecha_ultima_atencion,estado,consentimiento_verificado)"
+                        " VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,'pendiente',1)",
+                        valores[inicio:inicio+1000],
+                    )
             conn.commit()
             return {"id": lista_id, "nombre": base, "nombre_personalizado": nombre["nombre_personalizado"],
                     "clinica_codigo": job["clinica_codigo"],
                     "clinica_nombre": RESERVO_CLINICAS[job["clinica_codigo"]],
                     "total": len(valores),
                     "telefonos_validos": len(valores),
-                    "telefonos_excluidos": len(pacientes) - len(valores)}
+                    "bloqueados": validos - len(valores),
+                    "telefonos_excluidos": len(pacientes) - validos}
+        except Exception:
+            conn.rollback()
+            raise
         finally:
             cur.execute("SELECT RELEASE_LOCK(%s)", (lock_name,))
 

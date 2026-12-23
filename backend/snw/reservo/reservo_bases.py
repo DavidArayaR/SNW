@@ -7,6 +7,8 @@ from pymysql.err import IntegrityError
 
 from db import conectar, log_error
 from snw.pacientes import servicio_areas
+from snw.pacientes.telefono import normalizar_telefono
+from snw.seguridad.supresion import revisar_telefonos
 
 
 class ErrorIntegridadBaseReservo(RuntimeError):
@@ -16,6 +18,7 @@ class ErrorIntegridadBaseReservo(RuntimeError):
 
 
 def integrar_bases(base_id: int | None = None):
+    omitidos = 0
     with conectar() as conn, conn.cursor() as cur:
         cur.execute("SELECT GET_LOCK('snw-reservo-listas', 30) AS adquirido")
         if not (cur.fetchone() or {}).get('adquirido'):
@@ -65,9 +68,20 @@ def integrar_bases(base_id: int | None = None):
                     origen = columnas.replace(
                         'id,nombre,apellido,', "id,COALESCE(nombre,''),COALESCE(apellido,''),", 1)
                     try:
-                        cur.execute(f'INSERT INTO {tabla} ({columnas},reservo_cliente_uuid,reservo_paciente_id)'
-                                    f' SELECT {origen},cliente_uuid,paciente_id'
-                                    ' FROM reservo_lista_pacientes WHERE lista_id=%s', (lista_id,))
+                        # La lista intermedia se confirma antes del DDL. Una baja pudo
+                        # entrar en ese intervalo o mientras se reintentaba la copia.
+                        cur.execute("SELECT id,telefono,whatsapp_opt_out FROM reservo_lista_pacientes"
+                                    " WHERE lista_id=%s", (lista_id,))
+                        filas = [(p["id"], normalizar_telefono(p["telefono"] or ""), p["whatsapp_opt_out"])
+                                 for p in cur.fetchall()]
+                        with revisar_telefonos(cur, {tel for _, tel, _ in filas if tel}, bloquear=True) as bajas:
+                            excluir = [i for i, tel, baja in filas if baja or not tel or tel in bajas]
+                            omitidos += len(excluir)
+                            cur.execute(f'INSERT INTO {tabla} ({columnas},reservo_cliente_uuid,reservo_paciente_id)'
+                                        f' SELECT {origen},cliente_uuid,paciente_id'
+                                        ' FROM reservo_lista_pacientes WHERE lista_id=%s'
+                                        + (' AND id NOT IN %s' if excluir else ''),
+                                        (lista_id, excluir) if excluir else (lista_id,))
                     except IntegrityError as exc:
                         # El texto de MySQL puede incluir valores de pacientes.
                         raise ErrorIntegridadBaseReservo(lista_id, exc.args[0]) from exc
@@ -110,6 +124,7 @@ def integrar_bases(base_id: int | None = None):
                     raise
         finally:
             cur.execute("SELECT RELEASE_LOCK('snw-reservo-listas')")
+    return omitidos
 
 
 def datos_por_area():

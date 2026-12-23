@@ -6486,7 +6486,11 @@ def guardar_base_reservo(job_id: int, body: ReservoBaseIn,
     try:
         base = reservo_pacientes.guardar_base_contactos(
             job_id, body.nombre_personalizado, sesion.get("usuario", ""))
-        reservo_bases.integrar_bases(base["id"])
+        omitidos = reservo_bases.integrar_bases(base["id"])
+        if omitidos:
+            base["total"] -= omitidos
+            base["telefonos_validos"] -= omitidos
+            base["bloqueados"] += omitidos
         datos = next(f for f in reservo_bases.datos_por_area().values() if f['id'] == base['id'])
         base.update(area_id=datos['area_id'], nombre_tabla_base=datos['nombre_tabla_base'])
     except reservo_bases.ErrorIntegridadBaseReservo as exc:

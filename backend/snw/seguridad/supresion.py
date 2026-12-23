@@ -11,6 +11,7 @@ import os
 import re
 import secrets
 import threading
+from contextlib import contextmanager
 from functools import lru_cache
 
 import pymysql
@@ -284,24 +285,40 @@ def esta_bloqueado_para_envio(telefono: str, *, permitir_aviso_baja: bool = Fals
 
 def telefonos_bloqueados_para_envio(telefonos: set[str]) -> set[str]:
     """Consulta un lote de teléfonos normalizados con las reglas de bloqueo de envío."""
+    with conectar() as conn, conn.cursor() as cur:
+        with revisar_telefonos(cur, telefonos, bloquear=False) as bloqueados:
+            return bloqueados
+
+
+@contextmanager
+def revisar_telefonos(cur, telefonos: set[str], *, bloquear: bool):
+    """En una importación, mantener la exclusión con el webhook hasta el commit."""
     bloqueados = set()
     por_huella = {huella_telefono(tel): tel for tel in telefonos}
-    huellas = list(por_huella)
-    with conectar() as conn, conn.cursor() as cur:
+    huellas = sorted(por_huella)
+    cierre = " FOR UPDATE" if bloquear else ""
+    try:
         for inicio in range(0, len(huellas), 250):
             lote = huellas[inicio:inicio + 250]
             marcas = ",".join(["%s"] * len(lote))
+            if bloquear:
+                cur.executemany("INSERT IGNORE INTO pacientes_baja_huellas (huella,activo) VALUES (%s,0)",
+                                [(h,) for h in lote])
+            cur.execute(f"SELECT huella,activo FROM pacientes_baja_huellas WHERE huella IN ({marcas})"
+                        " ORDER BY huella" + cierre, tuple(lote))
+            bloqueados.update(por_huella[fila["huella"]] for fila in cur.fetchall() if fila["activo"])
             cur.execute(f"SELECT huella FROM supresion_telefonos WHERE huella IN ({marcas})"
-                        " AND estado <> 'exento' UNION ALL"
-                        f" SELECT huella FROM pacientes_baja_huellas WHERE huella IN ({marcas}) AND activo=1",
-                        (*lote, *lote))
+                        " AND estado <> 'exento'" + cierre, tuple(lote))
             bloqueados.update(por_huella[fila["huella"]] for fila in cur.fetchall())
             cur.execute(f"SELECT telefono FROM whatsapp_avisos_unicos WHERE telefono IN ({marcas})"
-                        " AND tipo='eliminacion_simulada'", tuple(por_huella[h] for h in lote))
+                        " AND tipo='eliminacion_simulada'" + cierre, tuple(por_huella[h] for h in lote))
             bloqueados.update(fila["telefono"] for fila in cur.fetchall())
         if huellas and not _migracion_huellas_completa_cur(cur):
             bloqueados.update(tel for tel in telefonos - bloqueados if _baja_legacy_activa_cur(cur, tel))
-    return bloqueados
+        yield bloqueados
+    finally:
+        if bloquear:
+            limpiar_cerrojos_baja_inactivos(cur, huellas)
 
 
 def migrar_huellas_baja_existentes() -> int:

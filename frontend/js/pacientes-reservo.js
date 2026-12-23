@@ -366,10 +366,11 @@
         `<div><dt>Tratamiento</dt><dd>${escapar(data.tratamiento_nombre)}</dd></div>` +
         `<div><dt>Período consultado</dt><dd>${escapar(data.fecha_desde)} – ${escapar(data.fecha_hasta)}</dd></div>` +
         `<div><dt>Pacientes en la consulta</dt><dd>${Number(data.total).toLocaleString("es-CL")}</dd></div>` +
-        `<div><dt>Pacientes que se guardarán (teléfono chileno válido)</dt><dd>${Number(data.telefonos_validos).toLocaleString("es-CL")}</dd></div>` +
+        `<div><dt>Pacientes que se guardarán</dt><dd>${Number(data.para_guardar).toLocaleString("es-CL")}</dd></div>` +
+        `<div><dt>Excluidos por baja o bloqueo</dt><dd>${Number(data.bloqueados).toLocaleString("es-CL")}</dd></div>` +
         `<div><dt>Sin teléfono</dt><dd>${Number(data.sin_telefono).toLocaleString("es-CL")}</dd></div>` +
         `<div><dt>Teléfono no válido para Chile</dt><dd>${Number(data.telefonos_invalidos).toLocaleString("es-CL")}</dd></div></dl>`;
-      ui.modalSave.disabled = !Number(data.telefonos_validos);
+      ui.modalSave.disabled = !Number(data.para_guardar);
     } catch (error) {
       if (version !== previewVersion) return;
       ui.modalPreview.innerHTML = `<span class="reservo-vacio--error">${escapar(error.message)}</span>`;
@@ -402,7 +403,7 @@
       });
       cerrarModalGuardar();
       const omitidos = Number(creada.telefonos_excluidos || 0);
-      mostrarAviso(`Base «${creada.nombre}»: ${Number(creada.total).toLocaleString("es-CL")} pacientes guardados; ${omitidos.toLocaleString("es-CL")} omitidos por teléfono inválido o ausente. Ya puedes seleccionarla en Base de datos → Pacientes.`, "success");
+      mostrarAviso(`Base «${creada.nombre}» · ${Number(creada.total).toLocaleString("es-CL")} guardados · ${Number(creada.bloqueados).toLocaleString("es-CL")} excluidos por baja o bloqueo · ${omitidos.toLocaleString("es-CL")} sin teléfono válido.`, "success");
     } catch (error) {
       ui.modalPreview.innerHTML = `<span class="reservo-vacio--error">${escapar(error.message)}</span>`;
       ui.modalSave.disabled = false;
