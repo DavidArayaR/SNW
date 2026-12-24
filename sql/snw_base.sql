@@ -109,6 +109,7 @@ CREATE TABLE IF NOT EXISTS log_envios (
   INDEX idx_paciente (paciente_id),
   INDEX idx_log_paciente_base_plantilla (paciente_id, tabla_pacientes, plantilla_clave, id),
   INDEX idx_log_resp_tel_fecha (numero_telefono, fecha_hora),
+  INDEX idx_log_cupo_emisor_fecha (wa_phone_id, estado_envio, fecha_hora),
   INDEX idx_log_wa_message_id (whatsapp_message_id(191)),
   INDEX idx_log_area (area_id)
 );

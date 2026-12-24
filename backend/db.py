@@ -1675,6 +1675,11 @@ def asegurar_tabla_config() -> None:
             if not cur.fetchone():
                 cur.execute("ALTER TABLE log_envios ADD INDEX idx_snw_contacto_enviado"
                             " (numero_telefono, estado_envio, centro_codigo, envio_id)")
+            # La cuota diaria consulta un solo emisor y un intervalo de fechas.
+            cur.execute("SHOW INDEX FROM log_envios WHERE Key_name='idx_log_cupo_emisor_fecha'")
+            if not cur.fetchone():
+                cur.execute("ALTER TABLE log_envios ADD INDEX idx_log_cupo_emisor_fecha"
+                            " (wa_phone_id, estado_envio, fecha_hora)")
             # Búsqueda acotada de respuestas al contar clics en botones por
             # teléfono y fecha, también para registros previos sin ID de Meta.
             cur.execute(

@@ -8853,6 +8853,34 @@ def _filtrar_tratamientos_reservo(condiciones, parametros, tratamientos, *, tabl
         condiciones.append("(" + " OR ".join(filtros) + ")")
 
 
+def _filtros_disponibilidad(cur, t, amb_q, amb, reservo_lista_id, emisor, tratamientos, clave_unica):
+    """Compartidos por la vista previa y la reserva definitiva bajo bloqueo."""
+    lista_reservo = t == reservo_pacientes.TABLA_LISTA_RESERVO
+    conds = []
+    es_desarrollo = entorno_valido(amb) == "desarrollo"
+    if lista_reservo:
+        conds.append("p.telefono_valido=1")
+    if not es_desarrollo and columna_existe(t, "estado", amb_q):
+        conds.append("p.estado <> 'error'")
+    if columna_existe(t, "whatsapp_opt_out", amb_q):
+        conds.append("p.whatsapp_opt_out = 0")
+    if columna_existe(t, "respuesta", amb_q):
+        conds.append("(p.respuesta IS NULL OR p.respuesta <> 'baja')")
+    if lista_reservo:
+        conds.insert(0, "p.lista_id=%(lista_id)s")
+    parametros = {"lista_id": reservo_lista_id}
+    if not es_desarrollo and emisor:
+        parametros.update(_parametros_envio_anterior(emisor, clave_unica))
+        # Convertir el teléfono del paciente, nunca la columna indexada del historial.
+        cur.execute("SHOW FULL COLUMNS FROM log_envios LIKE 'numero_telefono'")
+        colacion = (cur.fetchone() or {}).get("Collation") or "utf8mb4_unicode_ci"
+        if not re.fullmatch(r"[a-zA-Z0-9]+_[a-zA-Z0-9_]+", colacion):
+            colacion = "utf8mb4_unicode_ci"
+        conds.append(_condicion_sin_envio_anterior(clave_unica=clave_unica, colacion=colacion))
+    _filtrar_tratamientos_reservo(conds, parametros, tratamientos, tabla=t, ambiente=amb_q)
+    return conds, parametros
+
+
 def _contar_elegibles_tabla(t: str, amb_q: str, amb: str,
                             reservo_lista_id: int | None = None, emisor: dict | None = None,
                             tratamientos=(), *, clave_unica=None) -> tuple[int, int, int]:
@@ -8866,28 +8894,9 @@ def _contar_elegibles_tabla(t: str, amb_q: str, amb: str,
         args_lista = (reservo_lista_id,) if lista_reservo else ()
         cur.execute(f"SELECT COUNT(*) AS total FROM {t}" + where_lista, args_lista)
         total = int((cur.fetchone() or {}).get("total") or 0)
-        conds = []
         es_desarrollo = entorno_valido(amb) == "desarrollo"
-        if lista_reservo:
-            conds.append("p.telefono_valido=1")
-        if not es_desarrollo and columna_existe(t, "estado", amb_q):
-            conds.append("p.estado <> 'error'")
-        if columna_existe(t, "whatsapp_opt_out", amb_q):
-            conds.append("p.whatsapp_opt_out = 0")
-        if columna_existe(t, "respuesta", amb_q):
-            conds.append("(p.respuesta IS NULL OR p.respuesta <> 'baja')")
-        if lista_reservo:
-            conds.insert(0, "p.lista_id=%(lista_id)s")
-        parametros = {"lista_id": reservo_lista_id}
-        if not es_desarrollo and emisor:
-            parametros.update(_parametros_envio_anterior(emisor, clave_unica))
-            # Convertir el teléfono del paciente, nunca la columna indexada del historial.
-            cur.execute("SHOW FULL COLUMNS FROM log_envios LIKE 'numero_telefono'")
-            colacion = (cur.fetchone() or {}).get("Collation") or "utf8mb4_unicode_ci"
-            if not re.fullmatch(r"[a-zA-Z0-9]+_[a-zA-Z0-9_]+", colacion):
-                colacion = "utf8mb4_unicode_ci"
-            conds.append(_condicion_sin_envio_anterior(clave_unica=clave_unica, colacion=colacion))
-        _filtrar_tratamientos_reservo(conds, parametros, tratamientos, tabla=t, ambiente=amb_q)
+        conds, parametros = _filtros_disponibilidad(
+            cur, t, amb_q, amb, reservo_lista_id, emisor, tratamientos, clave_unica)
         seleccion = ("p.telefono, activos.tel IS NOT NULL AS reservado" if es_desarrollo
                      else "COUNT(*) AS elegibles, COUNT(activos.tel) AS reservados")
         cur.execute(
@@ -9268,40 +9277,27 @@ def _preelegir_pacientes_prog(t: str, amb: str, amb_q: str, n: int, cur=None,
         return []
     solo_pruebas = entorno_valido(amb) == "desarrollo"
     lista_reservo = t == reservo_pacientes.TABLA_LISTA_RESERVO
-    cond = []
-    if lista_reservo:
-        if reservo_lista_id is None:
-            raise ValueError("Falta identificar la lista Reservo del envío programado.")
-        cond.extend(("p.lista_id = %(lista_id)s", "p.telefono_valido = 1"))
-    if not solo_pruebas and columna_existe(t, "estado", amb_q):
-        cond.append("p.estado <> 'error'")
-    if not solo_pruebas and emisor:
-        cond.append(_condicion_sin_envio_anterior(clave_unica=clave_unica))
-    if columna_existe(t, "whatsapp_opt_out", amb_q):
-        cond.append("p.whatsapp_opt_out = 0")
-    if columna_existe(t, "respuesta", amb_q):
-        cond.append("(p.respuesta IS NULL OR p.respuesta <> 'baja')")
-    cond.append("NOT " + reservas_programadas.existe_reserva_sql(
-        reservas_programadas.telefono_sql("p.telefono")))
-    params = {}
-    if not solo_pruebas and emisor:
-        params.update(_parametros_envio_anterior(emisor, clave_unica))
-    _filtrar_tratamientos_reservo(cond, params, tratamientos, tabla=t, ambiente=amb_q)
-    where = (" WHERE " + " AND ".join(cond)) if cond else ""
-    sql = (f"SELECT p.id, p.nombre, p.apellido, p.telefono FROM {t} p{where}"
-           " ORDER BY p.id" + ("" if solo_pruebas else " LIMIT %(n)s")
-           + (" FOR UPDATE" if cur else ""))
-    if lista_reservo:
-        params["lista_id"] = int(reservo_lista_id)
-    if not solo_pruebas:
+    if lista_reservo and reservo_lista_id is None:
+        raise ValueError("Falta identificar la lista Reservo del envío programado.")
+
+    def seleccionar(cursor):
+        cond, params = _filtros_disponibilidad(
+            cursor, t, amb_q, amb, reservo_lista_id, emisor, tratamientos, clave_unica)
+        cond.append("activos.tel IS NULL")
         params["n"] = n
-    if cur:
-        cur.execute(sql, params)
-        filas = cur.fetchall()
+        sql = (f"SELECT p.id, p.nombre, p.apellido, p.telefono FROM {t} p"
+               + reservas_programadas.unir_reservas_para_cupo_sql()
+               + " WHERE " + " AND ".join(cond)
+               + " ORDER BY p.id" + ("" if solo_pruebas else " LIMIT %(n)s")
+               + (" FOR UPDATE" if cur is not None else ""))
+        cursor.execute(sql, params)
+        return cursor.fetchall()
+
+    if cur is not None:
+        filas = seleccionar(cur)
     else:
         with conectar(amb) as conn, conn.cursor() as c2:
-            c2.execute(sql, params)
-            filas = c2.fetchall()
+            filas = seleccionar(c2)
     autorizados = _numeros_prueba_editables("desarrollo") if solo_pruebas else None
     candidatos = [
         {"id": r["id"],
@@ -9600,44 +9596,6 @@ def crear_programado(body: ProgCrearIn, sesion: dict = Depends(exigir("mensajeri
         esp["id"] if esp else None, lista_reservo=bool(lista_reservo))
     _exigir_emisor_de_plantilla(plantilla, emisor["codigo"], body.area_id)
     clave_unica = _clave_unica_envio(body, plantilla, amb)
-    _, elegibles, reservados = _contar_elegibles_tabla(
-        tabla, amb_q, amb, lista_id, emisor, body.tratamientos, clave_unica=clave_unica)
-    libres = max(0, elegibles - reservados)
-    etiqueta_elegibles = ("pacientes de prueba elegibles" if amb == "desarrollo"
-                          else "pacientes elegibles")
-    info_limite = None
-    if amb == "produccion" and config_get("metodo_envio", "").strip() == "api_oficial":
-        info_limite = _limite_mensajeria_fecha(cuando.date(), emisor["phoneNumberId"])
-    if info_limite and info_limite["disponibles"] <= 0:
-        raise HTTPException(429, detail=(
-            f"Límite diario de WhatsApp alcanzado para {cuando:%d/%m/%Y}: "
-            f"{info_limite['enviados_dia']} usuarios ya contactados y "
-            f"{info_limite['reservados_dia']} reservados por otros programados "
-            f"(límite {info_limite['tier']}). Elige otra fecha o sube el límite en Configuración."))
-    tope = min(libres, info_limite["disponibles"]) if info_limite else libres
-    if limite is not None and limite > tope:
-        if libres <= 0:
-            if elegibles <= 0:
-                mensaje = ("No hay pacientes de prueba elegibles en esta base para programar."
-                           if amb == "desarrollo"
-                           else "No hay pacientes elegibles en esta base. Revisa los envíos previos, las bajas y los errores.")
-                raise HTTPException(422, detail=mensaje)
-            raise HTTPException(422, detail=(
-                f"No quedan pacientes libres: los {elegibles} {etiqueta_elegibles} de esta base "
-                f"ya están preelegidos por otros envíos programados activos. Cancela alguno o espera a que "
-                f"se complete."))
-        if info_limite:
-            raise HTTPException(422, detail=(
-                f"El límite no puede superar los {libres} {etiqueta_elegibles} libres de la base de datos "
-                f"ni los {info_limite['disponibles']} que quedan del límite diario de Meta para "
-                f"{cuando:%d/%m/%Y} ({info_limite['tier']} usuarios; "
-                f"{info_limite['enviados_dia']} enviados y {info_limite['reservados_dia']} "
-                f"reservados por otros programados). Usa {tope} o menos, o déjalo vacío para enviar a "
-                f"todos los disponibles."))
-        raise HTTPException(422, detail=(
-            f"El límite no puede superar los {libres} {etiqueta_elegibles} libres de la base de "
-            f"datos. Usa {tope} o menos, o déjalo vacío para enviar a todos."))
-
     if lista_reservo and not mismo_centro(plantilla.get("centro_codigo"), lista_reservo["clinica_codigo"]):
         raise HTTPException(422, detail="La clínica de la plantilla y la lista Reservo no coincide.")
     # La muestra de Meta (hello_world) solo se puede probar en desarrollo.
@@ -9668,24 +9626,29 @@ def crear_programado(body: ProgCrearIn, sesion: dict = Depends(exigir("mensajeri
     # de cada horario es comparable. La lectura y el guardado van en la misma
     # transacción (con FOR UPDATE) para que dos creations simultáneas no se
     # repartan los mismos pacientes.
-    n_preelegir = limite if limite is not None else tope
-    if n_preelegir <= 0:
-        raise HTTPException(422, detail=(
-            f"No quedan pacientes libres en esta base: los {elegibles} {etiqueta_elegibles} ya están "
-            f"preelegidos por otros envíos programados activos. Cancela alguno o espera a que "
-            f"se complete."))
-
     with conectar() as conn, conn.cursor() as cur:
         with reservas_programadas.bloqueo_creacion(cur) as tomado:
             if not tomado:
                 raise HTTPException(409, detail="Hay otro envío reservando pacientes. Inténtalo de nuevo.")
+            # Revisar la cuota después de adquirir el bloqueo para incluir las
+            # reservas que otra solicitud haya confirmado mientras esperábamos.
+            info_limite = None
+            if amb == "produccion" and config_get("metodo_envio", "").strip() == "api_oficial":
+                info_limite = _limite_mensajeria_fecha(cuando.date(), emisor["phoneNumberId"])
+            if info_limite and limite > info_limite["disponibles"]:
+                raise HTTPException(429 if not info_limite["disponibles"] else 422, detail=(
+                    f"Quedan {info_limite['disponibles']} cupos de WhatsApp para el {cuando:%d/%m/%Y}. "
+                    f"Hay {info_limite['enviados_dia']} enviados y {info_limite['reservados_dia']} "
+                    f"reservados de {info_limite['tier']}. Reduce la cantidad o elige otra fecha."))
+            # El LIMIT ya permite comprobar disponibilidad sin contar toda la base.
             preelegidos = _preelegir_pacientes_prog(
-                tabla, amb, amb_q, n_preelegir, cur=cur, reservo_lista_id=lista_id,
+                tabla, amb, amb_q, limite, cur=cur, reservo_lista_id=lista_id,
                 emisor=emisor, tratamientos=body.tratamientos, clave_unica=clave_unica)
-            if len(preelegidos) != n_preelegir:
+            if len(preelegidos) != limite:
                 conn.rollback()
                 raise HTTPException(422, detail=(
-                    "La disponibilidad de la base cambió. Actualiza el cupo y elige una nueva cantidad."))
+                    f"Solo quedan {len(preelegidos)} pacientes disponibles de los {limite} solicitados. "
+                    "Actualiza el cupo y revisa los filtros, bajas, errores y reservas activas."))
             cur.execute(
                 "INSERT INTO envios_programados (area_id, reservo_lista_id, tabla, ambiente, plantilla_id, plantilla_nombre,"
                 " limite, programado_para, estado, creador, creador_nombre, decidido_por, token,"
