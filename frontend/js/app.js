@@ -188,8 +188,8 @@ function pintarCentrosEmisores() {
   actualizarPasosManual();
   actualizarPasosProg();
   actualizarEstadoBotonPrueba();
-  if (confPlantillaId && baseSeleccionadaConf()) actualizarResumenConf();
-  if (tplSelId && $("#selProgBase")?.value) cargarCupoProg(true);
+  if (tabMsg === "envios" && confPlantillaId && baseSeleccionadaConf()) actualizarResumenConf();
+  if (tabMsg === "programados" && tplSelId && $("#selProgBase")?.value) cargarCupoProg(true);
 }
 async function cargarCentrosEmisores() {
   try {
@@ -657,7 +657,7 @@ async function cargarAreas() {
     misAreas = [];
   }
   poblarSelectArea();
-  poblarFormProg();
+  if (tabMsg === "programados") poblarFormProg();
 }
 
 function poblarFiltroClinica() {
@@ -1189,7 +1189,7 @@ function actualizarPasosProg() {
   const modo = selModo?.value || "";
   if (inpPorcentaje) inpPorcentaje.disabled = !paso3Listo || modo !== "porcentaje" || progSinCupo;
   if (inpL) inpL.disabled = !paso3Listo || progSinCupo || !modo || modo === "porcentaje";
-  if (btn) btn.disabled = !paso4Listo || progCreando || progSinCupo || !window.snwPuede?.("envio_programado");
+  if (btn) btn.disabled = !paso4Listo || progCreando || !progCupo || progSinCupo || !window.snwPuede?.("envio_programado");
   actualizarCostoProg();
 }
 
@@ -1198,7 +1198,7 @@ function actualizarCostoProg() {
   const cantidad = limiteProgElegido() ? Number($("#inpProgLimite").value) : null;
   const base = $("#selProgBase")?.value || "";
   const fecha = $("#inpProgFecha")?.value || "";
-  const costo = base && fecha && progCupoKey === `${base}|${fecha}|${tplSelId || ""}|${$("#selProgCentro")?.value || ""}`
+  const costo = base && fecha && progCupoKey === claveCupoProg(base, fecha)
     ? progCupo?.costo : null;
   pintarCostoEstimado(
     "filaCostoProg", "progCosto", "progCostoDetalle", costo, modo, cantidad
@@ -3156,6 +3156,23 @@ function incluirOtrasPlantillasConf() {
 
 $("#checkOtrasPlantillasConf").addEventListener("change", actualizarResumenConf);
 
+// Compartir únicamente solicitudes idénticas que todavía están en curso.
+const consultasDisponibles = new Map();
+function consultarDisponibilidad(cuerpo) {
+  const body = JSON.stringify(cuerpo);
+  if (!consultasDisponibles.has(body)) {
+    const consulta = fetch("api/notificaciones/destinatarios", {
+      method: "POST", headers: authHeaders({ "Content-Type": "application/json" }), body,
+    }).then(res => {
+      if (res.status === 401) { window.snwSesionExpirada(); return null; }
+      if (!res.ok) throw new Error("No se pudieron contar los pacientes.");
+      return res.json();
+    }).finally(() => consultasDisponibles.delete(body));
+    consultasDisponibles.set(body, consulta);
+  }
+  return consultasDisponibles.get(body);
+}
+
 async function actualizarResumenConf() {
   const dd = $("#confDestinatarios");
   const filaCosto = $("#filaCostoConf");
@@ -3194,15 +3211,12 @@ async function actualizarResumenConf() {
     if (listaReservoId != null) {
       cuerpoEnvio.reservo_lista_id = listaReservoId;
     }
-    const res = await fetch("api/notificaciones/destinatarios", {
-      method: "POST",
-      headers: authHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify(cuerpoEnvio),
-    });
-    if (res.status === 401) { window.snwSesionExpirada(); return; }
-    if (!res.ok) throw new Error("No se pudieron contar los pacientes.");
-    const data = await res.json();
-    if (consulta !== consultaManualConf) return;
+    if (tratamientos.length) {
+      await new Promise(resolve => setTimeout(resolve, 150));
+      if (consulta !== consultaManualConf) return;
+    }
+    const data = await consultarDisponibilidad(cuerpoEnvio);
+    if (!data || consulta !== consultaManualConf) return;
     mostrarTratamientosEnvio("#tratamientosConf", base, data.tratamientos || [], actualizarResumenConf);
     const lim = data.limite_mensajeria || null;
     const esProd = baseSeleccionadaConf() === "produccion" || espId != null || listaReservoId != null;
@@ -4113,6 +4127,12 @@ function incluirOtrasPlantillasProg() {
   return !$("#opcionOtrasPlantillasProg").hidden && $("#checkOtrasPlantillasProg").checked;
 }
 
+function claveCupoProg(base, fechaHora, tratamientos = tratamientosEnvio("#tratamientosProg", base)) {
+  // La cuota se calcula por día y emisor, independientemente de la hora.
+  return JSON.stringify([base, fechaHora.slice(0, 10), tplSelId, $("#selProgCentro")?.value,
+    incluirOtrasPlantillasProg(), tratamientos]);
+}
+
 async function cargarCupoProg(forzar = false) {
   const selBase = $("#selProgBase");
   if (!selBase) return;
@@ -4129,7 +4149,7 @@ async function cargarCupoProg(forzar = false) {
   const incluir = incluirOtrasPlantillasProg();
   const fechaHora = $("#inpProgFecha")?.value || "";
   const fecha = fechaHora.slice(0, 10);
-  const key = `${base}|${fechaHora}|${tplSelId || ""}|${$("#selProgCentro")?.value || ""}|${incluir}`;
+  const key = claveCupoProg(base, fechaHora, tratamientos);
   if (!forzar && key === progCupoKey) { aplicarCupoProg(); return; }
   const consulta = ++progCupoConsulta;
   progCupoKey = key;
@@ -4147,15 +4167,12 @@ async function cargarCupoProg(forzar = false) {
     if (fecha) cuerpo.fecha = fecha;
     if (fechaHora && fechaHora.length >= 16) cuerpo.programado_para = fechaHora.slice(0, 16);
     if (tplSelId) cuerpo.plantilla_id = tplSelId;
-    const res = await fetch("api/notificaciones/destinatarios", {
-      method: "POST",
-      headers: authHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify(cuerpo),
-    });
-    if (res.status === 401) { window.snwSesionExpirada(); return; }
-    if (!res.ok) throw new Error();
-    const d = await res.json();
-    if (consulta !== progCupoConsulta) return;
+    if (tratamientos.length) {
+      await new Promise(resolve => setTimeout(resolve, 150));
+      if (consulta !== progCupoConsulta) return;
+    }
+    const d = await consultarDisponibilidad(cuerpo);
+    if (!d || consulta !== progCupoConsulta) return;
     mostrarTratamientosEnvio("#tratamientosProg", base, d.tratamientos || [], () => cargarCupoProg(true));
     const lim = d.limite_mensajeria || null;
     progCupo = {
@@ -4174,6 +4191,7 @@ async function cargarCupoProg(forzar = false) {
   } catch {
     if (consulta !== progCupoConsulta) return;
     console.error("[app.js cargarCupoProg()]");
+    progCupoKey = "";
     progCupo = null;
   }
   aplicarCupoProg();
@@ -4411,7 +4429,7 @@ $("#checkBasesClinicaProg")?.addEventListener("change", () => {
 });
 const inpProgFechaEl = $("#inpProgFecha");
 if (inpProgFechaEl) inpProgFechaEl.addEventListener("input", () => {
-  cargarCupoProg(true);
+  cargarCupoProg();
   actualizarPasosProg();
 });
 const inpProgLimiteEl = $("#inpProgLimite");

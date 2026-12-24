@@ -7158,32 +7158,30 @@ def _limite_mensajeria_fecha(fecha: datetime.date, phone_id: str | None = None) 
     marcadores = ", ".join(["%s"] * len(_CLAVES_NO_CUENTAN_LIMITE))
     try:
         with conectar() as conn, conn.cursor() as cur:
+            # Agrupar una sola vez: si ya salió un mensaje, la reserva del
+            # mismo teléfono no consume otro cupo. Los rangos admiten índices.
+            fin = fecha + datetime.timedelta(days=1)
+            filtro_emisor = (phone_id,) if phone_id else ()
             cur.execute(
-                f"SELECT COUNT(DISTINCT {sent_tel}) AS n FROM log_envios "
-                "WHERE estado_envio = 'enviado' AND DATE(fecha_hora) = %s "
-                "AND COALESCE(plantilla_clave, '') NOT IN (" + marcadores + ") "
-                f"AND {sent_tel} <> ''" + (" AND wa_phone_id = %s" if phone_id else ""),
-                (fecha, *_CLAVES_NO_CUENTAN_LIMITE, *((phone_id,) if phone_id else ())),
+                "SELECT COUNT(*) AS usados, COALESCE(SUM(enviado),0) AS enviados FROM ("
+                " SELECT tel, MAX(salio) AS enviado FROM ("
+                f" SELECT BINARY {sent_tel} AS tel, 1 AS salio FROM log_envios"
+                " WHERE estado_envio='enviado' AND fecha_hora >= %s AND fecha_hora < %s"
+                " AND COALESCE(plantilla_clave,'') NOT IN (" + marcadores + ")"
+                + (" AND wa_phone_id=%s" if phone_id else "") +
+                " UNION ALL"
+                f" SELECT BINARY {reserved_tel} AS tel, 0 AS salio FROM programado_destinatarios pd"
+                " JOIN envios_programados ep ON ep.id=pd.prog_id"
+                " WHERE ep.programado_para >= %s AND ep.programado_para < %s"
+                " AND ep.estado IN (%s,%s,%s)"
+                + (" AND ep.wa_phone_id=%s" if phone_id else "") +
+                " ) movimientos WHERE tel<>'' GROUP BY tel) unicos",
+                (fecha, fin, *_CLAVES_NO_CUENTAN_LIMITE, *filtro_emisor,
+                 fecha, fin, *estados, *filtro_emisor),
             )
-            enviados = int((cur.fetchone() or {}).get("n") or 0)
-            cur.execute(
-                f"SELECT COUNT(DISTINCT {reserved_tel}) AS n "
-                "FROM programado_destinatarios pd "
-                "JOIN envios_programados ep ON ep.id = pd.prog_id "
-                "WHERE DATE(ep.programado_para) = %s "
-                "AND ep.estado IN (%s, %s, %s) "
-                + ("AND ep.wa_phone_id = %s " if phone_id else "") +
-                f"AND {reserved_tel} <> '' "
-                f"AND NOT EXISTS (SELECT 1 FROM log_envios le WHERE le.estado_envio = 'enviado' "
-                "AND DATE(le.fecha_hora) = %s "
-                "AND COALESCE(le.plantilla_clave, '') NOT IN (" + marcadores + ") "
-                + ("AND le.wa_phone_id = %s " if phone_id else "") +
-                f"AND BINARY {normalizar_sql.format(campo='le.numero_telefono')} = "
-                f"BINARY {reserved_tel})",
-                (fecha, *estados, *((phone_id,) if phone_id else ()), fecha,
-                 *_CLAVES_NO_CUENTAN_LIMITE, *((phone_id,) if phone_id else ())),
-            )
-            reservados = int((cur.fetchone() or {}).get("n") or 0)
+            conteo = cur.fetchone()
+            enviados = int(conteo["enviados"])
+            reservados = int(conteo["usados"]) - enviados
     except Exception as e:
         log_error(f"_limite_mensajeria_fecha {fecha}", e)
         raise HTTPException(503, detail="No se pudo calcular el cupo de Meta para la fecha elegida.")
@@ -8795,7 +8793,7 @@ def _clave_unica_envio(body, plantilla, ambiente):
 
 
 def _condicion_sin_envio_anterior(telefono_normalizado: str | None = None, *,
-                                   clave_unica: str | None = None) -> str:
+                                   clave_unica: str | None = None, colacion="utf8mb4_unicode_ci") -> str:
     """Excluye envíos previos de la misma clínica, salvo a números de prueba."""
     parametro = telefono_normalizado is not None
     if not parametro:
@@ -8805,7 +8803,8 @@ def _condicion_sin_envio_anterior(telefono_normalizado: str | None = None, *,
     comparable = f"CONVERT(({telefono_normalizado}) USING utf8mb4) COLLATE utf8mb4_unicode_ci"
     # Un valor enlazado hereda la colación del índice. Forzar otra colación
     # puede provocar un recorrido completo del historial por cada paciente.
-    destino = telefono_normalizado if parametro else comparable
+    destino = telefono_normalizado if parametro else (
+        f"CONVERT(({telefono_normalizado}) USING {colacion.split('_')[0]}) COLLATE {colacion}")
     # Ante un envío sin clave identificable, conservar el bloqueo.
     filtro_clave = ("AND (le.plantilla_clave IS NULL OR le.plantilla_clave='' "
                     "OR le.plantilla_clave=%(clave_unica)s) " if clave_unica else "")
@@ -8882,18 +8881,26 @@ def _contar_elegibles_tabla(t: str, amb_q: str, amb: str,
         parametros = {"lista_id": reservo_lista_id}
         if not es_desarrollo and emisor:
             parametros.update(_parametros_envio_anterior(emisor, clave_unica))
-            conds.append(_condicion_sin_envio_anterior(clave_unica=clave_unica))
+            # Convertir el teléfono del paciente, nunca la columna indexada del historial.
+            cur.execute("SHOW FULL COLUMNS FROM log_envios LIKE 'numero_telefono'")
+            colacion = (cur.fetchone() or {}).get("Collation") or "utf8mb4_unicode_ci"
+            if not re.fullmatch(r"[a-zA-Z0-9]+_[a-zA-Z0-9_]+", colacion):
+                colacion = "utf8mb4_unicode_ci"
+            conds.append(_condicion_sin_envio_anterior(clave_unica=clave_unica, colacion=colacion))
         _filtrar_tratamientos_reservo(conds, parametros, tratamientos, tabla=t, ambiente=amb_q)
-        reserva = reservas_programadas.existe_reserva_sql(reservas_programadas.telefono_sql("p.telefono"))
+        seleccion = ("p.telefono, activos.tel IS NOT NULL AS reservado" if es_desarrollo
+                     else "COUNT(*) AS elegibles, COUNT(activos.tel) AS reservados")
         cur.execute(
-            f"SELECT p.telefono, {reserva} AS reservado FROM {t} p"
+            f"SELECT {seleccion} FROM {t} p"
+            + reservas_programadas.unir_reservas_para_cupo_sql()
             + (" WHERE " + " AND ".join(conds) if conds else ""),
             parametros,
         )
-        filas = cur.fetchall()
-        if es_desarrollo:
-            autorizados = _numeros_prueba_editables("desarrollo")
-            filas = [r for r in filas if normalizar_telefono(r.get("telefono") or "") in autorizados]
+        if not es_desarrollo:
+            conteo = cur.fetchone()
+            return total, int(conteo["elegibles"]), int(conteo["reservados"])
+        autorizados = _numeros_prueba_editables("desarrollo")
+        filas = [r for r in cur.fetchall() if normalizar_telefono(r.get("telefono") or "") in autorizados]
         return total, len(filas), sum(bool(r["reservado"]) for r in filas)
 
 
@@ -8964,8 +8971,7 @@ def contar_destinatarios(body: DestinosIn, sesion: dict = Depends(exigir("mensaj
     aplica_limite_meta = (
         amb == "produccion" and config_get("metodo_envio", "").strip() == "api_oficial"
     )
-    emisor_preview = resolver_centro(body.centro) if body.centro in catalogo_centros() else None
-    phone_id_preview = (emisor_preview or {}).get("phoneNumberId")
+    phone_id_preview = (emisor_elegibilidad or {}).get("phoneNumberId")
     info_limite = (None if body.prevision_programado or not phone_id_preview
                    else _limite_mensajeria_aviso(amb, phone_id_preview))
     if body.fecha:

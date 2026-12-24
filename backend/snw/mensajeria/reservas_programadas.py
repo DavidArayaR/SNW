@@ -30,6 +30,22 @@ def existe_reserva_sql(telefono: str, programado_actual: str = "0", *, parametro
     )
 
 
+def unir_reservas_para_cupo_sql() -> str:
+    """Una fila por teléfono activo, incluso si hay reservas históricas solapadas."""
+    # Inversa de las cinco variantes de existe_reserva_sql. No excluir los
+    # envíos en curso: siguen reservados hasta que termina el programado.
+    reservado = ("CASE CHAR_LENGTH(pd.telefono)"
+                 " WHEN 12 THEN pd.telefono WHEN 11 THEN CONCAT('+',pd.telefono)"
+                 " WHEN 10 THEN IF(LEFT(pd.telefono,2)='56',CONCAT('+569',SUBSTRING(pd.telefono,3)),NULL)"
+                 " WHEN 9 THEN CONCAT('+56',pd.telefono) WHEN 8 THEN CONCAT('+569',pd.telefono) END")
+    return (
+        f" LEFT JOIN (SELECT DISTINCT CONVERT(({reservado}) USING utf8mb4) COLLATE utf8mb4_unicode_ci AS tel"
+        " FROM envios_programados ep JOIN programado_destinatarios pd ON pd.prog_id=ep.id"
+        " WHERE ep.estado IN ('pendiente','aprobado','enviando')) activos"
+        f" ON activos.tel=CONVERT(({telefono_sql('p.telefono')}) USING utf8mb4) COLLATE utf8mb4_unicode_ci"
+    )
+
+
 def unir_reservas_para_lectura_sql() -> str:
     """Agrupa la cohorte activa una vez, sin releerla por paciente o contador."""
     telefono_reserva = f"CONVERT(({telefono_sql('pd.telefono')}) USING utf8mb4) COLLATE utf8mb4_unicode_ci"
