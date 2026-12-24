@@ -8,7 +8,9 @@ import subprocess
 import sys
 import tempfile
 import time
-from types import SimpleNamespace
+from datetime import date, datetime
+from decimal import Decimal
+import httpx
 import unittest
 from unittest.mock import patch
 
@@ -45,6 +47,40 @@ class Contrato(unittest.TestCase):
                 cm.api.validar_url(url)
         with self.assertRaises(ValueError):
             cm.api._direccion("127.0.0.1")
+
+
+class Graph(unittest.TestCase):
+    def setUp(self):
+        self.dia=date(2025,5,1)
+        self.numero="56900000000"
+        self.enterContext(patch.object(cm.pricing_meta,"config_all",return_value={
+            "SMPT_WSP_PHONE_NUMBER":"+"+self.numero,"SMPT_WSP_PHONE_NUMBER_ID":"123456",
+            "SMPT_WSP_WABA_ID":"654321","SMPT_WSP_ACCESS_TOKEN":"ficticio","wa_graph_version":"v26.0"}))
+        self.get=self.enterContext(patch.object(httpx.Client,"get"))
+        self.inicio=int(datetime(2025,5,1,tzinfo=cm.ZONA).timestamp())
+        self.punto=dict(start=self.inicio,phone_number=self.numero,volume=3,cost=2.31)
+        self.cuenta=httpx.Response(200,json={"currency":"CLP"})
+
+    def test_paginas(self):
+        self.get.side_effect=[self.cuenta,httpx.Response(200,json={"data":[{"data_points":[self.punto]}],
+            "paging":{"next":"https://otro.example","cursors":{"after":"cursor"}}}),
+            httpx.Response(200,json={"data":[{"data_points":[self.punto,dict(self.punto,start=self.inicio+1800)]}]})]
+        self.assertEqual(cm.pricing_meta.consultar("SMPT",self.dia,self.dia),
+                         (self.numero,"CLP",{self.dia:(6,Decimal("4.62"))}))
+        self.assertEqual(self.get.call_args.args[0],"654321/pricing_analytics")
+        params=self.get.call_args.kwargs["params"]
+        self.assertEqual(json.loads(params["phone_numbers"]),[self.numero])
+        self.assertEqual(params["after"],"cursor")
+        self.assertEqual(params["start"],self.inicio)
+
+    def test_emisor_y_errores(self):
+        for respuesta in (httpx.Response(403,json={"error":{"code":200,"message":"privado"}}),
+                          httpx.Response(200,json={"data":[{"data_points":[dict(self.punto,phone_number="otro")]}]}),
+                          httpx.Response(200,json={"data":[{"data_points":[dict(self.punto,cost=-1)]}]})):
+            self.get.side_effect=[self.cuenta,respuesta]
+            with self.assertRaises(cm.pricing_meta.ErrorMeta) as error:
+                cm.pricing_meta.consultar("SMPT",self.dia,self.dia)
+            self.assertNotIn("privado",str(error.exception))
 
 
 class Integracion(unittest.TestCase):
@@ -120,14 +156,17 @@ class Integracion(unittest.TestCase):
             return filas
 
     def setUp(self):
-        for tabla in ("cm_tareas","cm_mensajes","cm_grupos","cm_cola","log_envios","configuracion"):
+        for tabla in ("cm_meta_tareas","cm_tareas","cm_mensajes","cm_grupos","cm_cola","log_envios","configuracion"):
             self.sql("TRUNCATE "+tabla)
-        self.sql("UPDATE cm_control SET marca=NULL,proxima=NULL")
+        self.sql("UPDATE cm_control SET marca=NULL,proxima=NULL,error=NULL")
         self.http=self.enterContext(patch.object(cm.api,"peticion",return_value=("sincronizado",None,"1")))
-        self.snw=SimpleNamespace(_categorias_por_clave=lambda:{"auto":"service"},_moneda_cuenta=lambda:"CLP",
-            _tarifas_guardadas=lambda *a,**k:[],_numeros_prueba_editables=lambda a:set())
+        self.snw=None
+        self.dia=date(2026,10,2)
+        self.enterContext(patch.object(cm,"hoy",return_value=self.dia))
+        self.meta=self.enterContext(patch.object(cm.pricing_meta,"consultar",
+            return_value=("56900000000","CLP",{self.dia:(10000,Decimal("355000"))})))
         self.assertFalse(cm.paso(self.snw))
-        self.cfg=dict(cm.BASE,activo=True,url="https://finanzas.example",desde="2026-10-01",cambio="900.1")
+        self.cfg=dict(cm.BASE,clinicas={"SMPT":"1"},activo=True,url="https://finanzas.example",desde="2026-10-01",cambio="900.1")
         r=self.client.put("config",json=dict(self.cfg,token=secrets.token_hex(32)))
         self.assertEqual(r.status_code,200,r.text)
         self.assertNotIn("token",self.client.get("config").json())
@@ -143,59 +182,63 @@ class Integracion(unittest.TestCase):
         self.procesar()
 
     def test_volumen(self):
-        with self.con() as con,con.cursor() as cur:
-            cur.executemany("INSERT INTO log_envios(whatsapp_message_id) VALUES (%s)",[("privado"+str(i),) for i in range(10000)])
-            con.commit()
-            cur.execute("SELECT GET_LOCK(CONCAT('cm:',MD5(DATABASE())),0)")
-            self.assertFalse(cm.paso(self.snw))
-        t=time.monotonic()
+        # Sin mensajes locales: incluye gastos externos y pruebas.
         self.procesar()
-        print("10000 mensajes, segundos:",round(time.monotonic()-t,2))
         dato=json.loads(self.http.call_args.args[1])
         self.assertEqual(dato,dict(clinic="1",reference=dato["reference"],revision=1,messages=10000,
             effective_date="2026-10-02",currency="CLP",unit_cost="35.5",estimate="355000",cut_amount="0",payable="355000"))
-        self.assertNotRegex(str(dato),"privado|56911111111|emisor")
-        self.sql("UPDATE log_envios SET estado_whatsapp='read' WHERE id=1")
+        self.assertNotIn("56900000000",str(dato))
         self.historico()
         self.http.assert_called_once()
-        self.sql("INSERT INTO log_envios(whatsapp_message_id) VALUES ('nuevo')")
+        self.meta.return_value=("56900000000","CLP",{self.dia:(10000,Decimal("355080"))})
         self.historico()
         nuevo=json.loads(self.http.call_args.args[1])
-        self.assertEqual((nuevo["revision"],nuevo["messages"],nuevo["reference"]),(2,10001,dato["reference"]))
-        self.assertEqual(self.client.get("estado").json()["resumen"]["mensajes"],10001)
+        self.assertEqual((nuevo["revision"],nuevo["estimate"],nuevo["reference"]),(2,"355080",dato["reference"]))
+        self.assertEqual(self.client.get("estado").json()["resumen"]["mensajes"],10000)
         self.assertEqual(len(self.client.get("grupos/"+dato["reference"]).json()["historial"]),2)
 
-    def test_filtros(self):
-        self.sql("""INSERT INTO log_envios(whatsapp_message_id,envio_id,estado_whatsapp,cm_precio) VALUES
-           ('fallo',1,'failed',NULL),(NULL,1,'read',NULL),('dev',2,'read',NULL),('gratis',1,'read','gratis'),
-           ('tarde',1,'sent',NULL),('cita',3,'read',NULL)""")
-        self.sql("""INSERT INTO log_envios(whatsapp_message_id,centro_codigo,precio_moneda,precio_unitario) VALUES
-            ('a','MS','USD',0.001),('b','MS','USD',0.001),('c','MS','USD',0.001),('d','MS','CLP',12),
-            ('e','MS','CLP',12),('f','SMPT','CLP',12),('g','NUEVA','CLP',12),('h','MS','CLP',NULL)""")
-        self.sql("UPDATE log_envios SET cm_fecha='2026-10-03' WHERE whatsapp_message_id='e'")
+    def test_conversion(self):
+        self.meta.return_value=("56900000000","USD",{self.dia:(3,Decimal("0.003"))})
         self.procesar()
-        datos=[json.loads(c.args[1]) for c in self.http.call_args_list]
-        self.assertEqual(len(datos),5)
-        self.assertEqual({d["clinic"] for d in datos},{"1","2","3"})
-        self.assertIn(("0.9001","3"),[(d["unit_cost"],d["estimate"]) for d in datos])
-        self.assertEqual(self.sql("SELECT error FROM cm_grupos WHERE estado='revision'"),[dict(error="UNMAPPED")])
-        self.assertEqual({m["motivo"] for m in self.client.get("estado").json()["motivos"]},{"GRATIS","TARIFA"})
-        self.sql("UPDATE log_envios SET estado_whatsapp='delivered' WHERE whatsapp_message_id='tarde'")
-        self.sql("UPDATE cm_control SET proxima=NULL")
-        self.procesar()
-        self.assertEqual(self.http.call_count,6)
-
-    def test_servicio(self):
-        self.sql("""INSERT INTO log_envios(whatsapp_message_id,envio_id,plantilla_clave,precio_categoria,cm_precio)
-            VALUES ('auto1',NULL,'auto','service','regular'),('auto2',NULL,'auto','service','gratis'),
-                   ('auto3',NULL,'auto','service','regular')""")
-        self.sql("UPDATE log_envios SET centro_codigo='MS',cm_prueba=(id=3)")
-        self.procesar()
-        self.http.assert_called_once()
         dato=json.loads(self.http.call_args.args[1])
-        self.assertEqual((dato["estimate"],dato["messages"]),("36",1))
-        self.assertEqual(cm.costos.indicacion_meta({"type":"free_customer_service","category":"utility"}),
-                         ("gratis","utility"))
+        self.assertEqual((dato["estimate"],dato["unit_cost"]),("3","0.9001"))
+
+    def test_clinicas_y_tramos(self):
+        cfg = dict(self.cfg, clinicas={"SMPT":"1","MS":"3"},desde="2026-09-23")
+        self.assertEqual(self.client.put("config",json=cfg).status_code,200)
+        def consultar(centro, desde, hasta):
+            self.assertLess((hasta-desde).days,7)
+            if centro=="SMPT":
+                raise cm.pricing_meta.ErrorMeta("Meta HTTP 403")
+            return "56900000001","CLP",{desde:(3,Decimal("100.50"))}
+        self.meta.side_effect=consultar
+        self.procesar()
+        self.assertEqual(self.http.call_count,2)
+        for llamada in self.http.call_args_list:
+            dato=json.loads(llamada.args[1])
+            self.assertEqual((dato["clinic"],dato["estimate"]),("3","101"))
+        self.assertEqual(self.client.post("sincronizar",json={"tipo":"historico","desde":"2020-01-01"}).status_code,422)
+
+    def test_legado(self):
+        self.sql("INSERT INTO cm_grupos(referencia,centro,fecha,origen,revision,aceptados,estado)"
+                 " VALUES ('antiguo','SMPT','2026-10-02','123',1,5,'sincronizado')")
+        self.procesar()
+        self.http.assert_not_called()
+        self.assertEqual(self.sql("SELECT error FROM cm_grupos WHERE origen='Meta'"),[dict(error="HISTORICO_LOCAL")])
+
+    def test_sin_datos(self):
+        self.meta.return_value=("56900000000","CLP",{})
+        self.procesar()
+        self.http.assert_not_called()
+        self.meta.side_effect=cm.pricing_meta.ErrorMeta("Meta HTTP 403")
+        self.historico()
+        self.http.assert_not_called()
+        self.assertIn("403", self.client.get("estado").json()["control"]["error"])
+        self.meta.side_effect=None
+        self.meta.return_value=("56900000000","CLP",{self.dia:(10,Decimal("9.50"))})
+        self.assertTrue(self.client.post("reintentar").json()["actualizado"])
+        self.procesar()
+        self.assertEqual(json.loads(self.http.call_args.args[1])["estimate"],"10")
 
     def test_credencial(self):
         self.sql("INSERT INTO log_envios(whatsapp_message_id) VALUES ('demo')")
@@ -225,7 +268,7 @@ class Integracion(unittest.TestCase):
         self.procesar()
         self.assertEqual(self.http.call_args_list[0],self.http.call_args_list[1])
         self.assertEqual(self.sql("SELECT estado FROM cm_cola")[0]["estado"],"sincronizado")
-        self.sql("UPDATE log_envios SET estado_whatsapp='failed'")
+        self.meta.return_value=("56900000000","CLP",{self.dia:(0,Decimal("0"))})
         self.historico()
         self.assertEqual(self.sql("SELECT error FROM cm_grupos")[0]["error"],"TOTAL_CERO")
 

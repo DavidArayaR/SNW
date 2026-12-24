@@ -26,8 +26,9 @@ window.montarCliniMetrics = function (panel, authHeaders, toast) {
       </fieldset>
     </section>
     <section class="panel config-seccion">
-      <div class="panel__head"><h2>Movimientos estimados</h2>${boton("actualizar","Actualizar")}</div>
+      <div class="panel__head"><h2>Gastos de WhatsApp según Meta</h2>${boton("actualizar","Actualizar")}</div>
       <div class="cm-cuerpo">
+        <p class="field__hint">Cada día se suma todo el gasto del número de la clínica, incluidas pruebas y mensajes externos a SNW. El costo unitario es el promedio diario. Meta puede actualizar los importes.</p>
         <div id="cmControl" class="cm-fila" role="status">Cargando…</div>
         <div class="cm-grid" id="cmFiltros">
           <label class="config-campo">Clínica<select name="centro"><option value="">Todas</option></select></label>
@@ -37,7 +38,7 @@ window.montarCliniMetrics = function (panel, authHeaders, toast) {
         <div class="cm-fila">${boton("manual","Sincronizar ahora","primary")}${boton("historico","Sincronizar histórico")}${boton("reintentar","Reintentar errores")}</div>
         <p class="field__hint">Se procesan la clínica y fechas elegidas. Sin fechas se usa hoy o, para el histórico, la fecha inicial guardada. El estado solo filtra la vista. Reintentar abarca todas las clínicas.</p>
         <div id="cmResumen" class="cm-grid"></div>
-        <div class="cm-tabla"><table><thead><tr><th>Fecha</th><th>Clínica</th><th>Envío</th><th>Categoría</th><th>Mensajes</th><th>Unitario CLP</th><th>Total CLP</th><th>Estado</th><th>Rev.</th><th>Última sincronización</th><th>Acciones</th></tr></thead><tbody></tbody></table></div>
+        <div class="cm-tabla"><table><thead><tr><th>Fecha</th><th>Clínica</th><th>Origen</th><th>Categoría</th><th>Mensajes</th><th>Promedio CLP</th><th>Total CLP</th><th>Estado</th><th>Rev.</th><th>Última sincronización</th><th>Acciones</th></tr></thead><tbody></tbody></table></div>
         <div class="cm-fila">${boton("anterior","Anterior")}<span id="cmPagina"></span>${boton("siguiente","Siguiente")}</div>
         <details><summary>Historial de procesos y mensajes sin movimiento · Todas las clínicas</summary><div id="cmTareas"></div></details>
       </div>
@@ -110,11 +111,11 @@ window.montarCliniMetrics = function (panel, authHeaders, toast) {
     for (const g of grupos) {
       const fila = crear(tabla,"tr","");
       for (const x of [g.fecha,g.centro,g.origen,g.categoria,g.cantidad,g.unitario.replace(/\.?0+$/,""),pesos(g.total),
-        estados[g.estado],g.revision,fecha(g.sincronizado)]) crear(fila,"td",x);
+        g.error==="HISTORICO_LOCAL" ? "Revisar gasto local anterior" : estados[g.estado],g.revision,fecha(g.sincronizado)]) crear(fila,"td",x);
       const celda = crear(fila,"td","");
       celda.dataset.ref = g.referencia;
       celda.innerHTML = boton("detalle","Ver detalle")+boton("historial","Ver historial")+
-        (["error","revision","reintento"].includes(g.estado) && g.revision ? boton("reintentar","Reintentar") : "");
+        (g.origen==="Meta" && ["error","revision","reintento"].includes(g.estado) && g.revision ? boton("reintentar","Reintentar") : "");
     }
     $("#cmPagina").textContent = "Página "+pagina+" de "+Math.max(1,Math.ceil(s.total/25));
     btn("anterior").disabled = pagina===1;
@@ -122,7 +123,7 @@ window.montarCliniMetrics = function (panel, authHeaders, toast) {
     const t = $("#cmTareas");
     t.replaceChildren();
     for (const m of motivos) crear(t,"p",[m.centro,m.motivo,m.cantidad+" mensajes"].join(" · "));
-    for (const j of tareas) crear(t,"p",["#"+j.id,j.tipo,j.centro || "Todas",j.desde,j.hasta,j.estado,j.revisados+" revisados"].filter(Boolean).join(" · "));
+    for (const j of tareas) crear(t,"p",["#"+j.id,j.tipo,j.centro,j.desde,j.hasta,j.estado,j.error,j.revisados+" mensajes"].filter(Boolean).join(" · "));
     if (config.activo && panel.isConnected && !panel.hidden)
       timer=setTimeout(()=>{if (panel.isConnected && !panel.hidden) panel.abrir();},15000);
   }
@@ -158,7 +159,8 @@ window.montarCliniMetrics = function (panel, authHeaders, toast) {
         crear(cuerpo,"p",ref);
         if (a==="detalle") {
           for (const [k,v] of Object.entries(d.grupo)) crear(cuerpo,"p",k+" · "+(v ?? "—"));
-          crear(cuerpo,"p","Registros locales (primeros 100) · "+d.registros.join(", "));
+          if (d.grupo.origen==="Meta") crear(cuerpo,"p","El importe original es el total diario comunicado por Meta en la moneda de la cuenta.");
+          else crear(cuerpo,"p","Registros locales (primeros 100) · "+d.registros.join(", "));
         } else for (const h of d.historial) {
           crear(cuerpo,"strong","Revisión "+h.revision+" · "+estados[h.estado]+" · "+h.intentos+" intentos");
           crear(cuerpo,"p",[h.error,"Último intento "+fecha(h.intento),"Próximo "+fecha(h.proximo)].filter(Boolean).join(" · "));

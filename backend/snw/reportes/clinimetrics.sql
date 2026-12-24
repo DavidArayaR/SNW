@@ -3,6 +3,13 @@ CREATE TABLE IF NOT EXISTS cm_control (
  error VARCHAR(100)
 ) ENGINE=InnoDB;
 INSERT IGNORE INTO cm_control(id) VALUES (1);
+CREATE TABLE IF NOT EXISTS cm_meta_tareas (
+ id BIGINT AUTO_INCREMENT PRIMARY KEY, tipo VARCHAR(16), centro VARCHAR(16) NOT NULL,
+ desde DATE NOT NULL, hasta DATE NOT NULL, siguiente DATE NOT NULL,
+ estado VARCHAR(24) DEFAULT 'pendiente', revisados BIGINT DEFAULT 0,
+ error VARCHAR(100), creado DATETIME DEFAULT CURRENT_TIMESTAMP,
+ KEY idx_cm_meta_estado (estado,id)
+) ENGINE=InnoDB;
 CREATE TABLE IF NOT EXISTS cm_tareas (
  id BIGINT AUTO_INCREMENT PRIMARY KEY, tipo VARCHAR(16), centro VARCHAR(16),
  desde DATE, hasta DATE, marca DATETIME(6), limite DATETIME(6), ultimo BIGINT DEFAULT 0,

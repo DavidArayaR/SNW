@@ -94,7 +94,7 @@ def registrar(permiso):
                             " ON DUPLICATE KEY UPDATE valor=VALUES(valor)",
                             [(cm.CLAVE,json.dumps(nuevo)),(cm.TOKEN,cifrado)])
             cur.execute("UPDATE cm_control SET proxima=NULL,conexion=NULL,marca=IF(%s,NULL,marca) WHERE id=1",
-                        ("desde" in cambios,))
+                        ("desde" in cambios or "clinicas" in cambios,))
             cur.execute("UPDATE cm_grupos SET estado=IF(revision=0,'pendiente','sincronizado'),sucio=1,error=NULL"
                         " WHERE (revision=0 AND error='UNMAPPED') OR error='CAMBIO_CLINICA'")
             cur.execute("UPDATE cm_grupos SET estado='pendiente',error=NULL WHERE error='DESTINO_MODIFICADO'")
@@ -123,12 +123,14 @@ def registrar(permiso):
             if not cfg["activo"]:
                 raise HTTPException(409,"Activa la integración antes de sincronizar.")
             centro = codigo_centro_canonico(body.centro) or None
-            if centro and centro not in catalogo_centros(incluir_inactivas=True):
-                raise HTTPException(422,"Clínica no disponible.")
+            if centro and centro not in cfg["clinicas"]:
+                raise HTTPException(422,"Configura la referencia de esta clínica en CliniMetrics.")
             desde = body.desde or (_fecha(cfg["desde"]) if body.tipo=="historico" else cm.hoy())
             hasta = body.hasta or cm.hoy()
             if not desde or not desde<=hasta<=cm.hoy():
                 raise HTTPException(422,"Revisa las fechas de sincronización.")
+            if desde < cm.inicio_disponible():
+                raise HTTPException(422,f"Elige una fecha desde {cm.inicio_disponible()} para consultar Meta.")
             ident = cm.encolar(cur,body.tipo,desde,hasta,centro)
             conn.commit()
         auditoria_registrar(sesion["usuario"],"cm_sync",str(ident),body.tipo)
@@ -143,11 +145,12 @@ def registrar(permiso):
                 raise HTTPException(409,"Integración desactivada.")
             cur.execute("UPDATE cm_grupos g JOIN cm_cola c ON c.referencia=g.referencia AND c.revision=g.revision"
                         " SET g.estado='pendiente',c.estado='pendiente',c.proximo=NULL,g.error=NULL"
-                        " WHERE c.estado IN ('error','reintento','revision') AND g.error NOT IN ('CAMBIO_DE_GRUPO','CAMBIO_CLINICA','TOTAL_CERO')"
+                        " WHERE g.origen='Meta' AND c.estado IN ('error','reintento','revision') AND g.error NOT IN ('CAMBIO_DE_GRUPO','CAMBIO_CLINICA','TOTAL_CERO')"
                         " AND (%s IS NULL OR g.referencia=%s)",(referencia,referencia))
             cantidad=cur.rowcount
             if not referencia:
-                cm.encolar(cur,"pendientes")
+                cur.execute("UPDATE cm_meta_tareas SET estado='pendiente',error=NULL WHERE estado='error'")
+                cantidad += cur.rowcount
             conn.commit()
         auditoria_registrar(sesion["usuario"],"cm_reintento",referencia or "todos")
         return {"actualizado":bool(cantidad)}
@@ -168,7 +171,8 @@ def registrar(permiso):
                         " SUM(estado IN ('pendiente','reintento','procesando')) pendientes,"
                         " SUM(estado='error') errores,SUM(estado='revision') revision,SUM(aceptados) mensajes,"
                         " CAST(SUM(importe_aceptado) AS CHAR) importe,"
-                        " CAST(SUM(total-importe_aceptado) AS CHAR) por_enviar FROM cm_grupos"+where, args)
+                        " CAST(SUM(IF(origen='Meta' AND COALESCE(error,'')<>'HISTORICO_LOCAL',"
+                        " total-importe_aceptado,0)) AS CHAR) por_enviar FROM cm_grupos"+where, args)
             resumen=cur.fetchone()
             cur.execute("SELECT referencia,centro,fecha,origen,categoria,cantidad,CAST(unitario AS CHAR) unitario,"
                         " CAST(total AS CHAR) total,estado,revision,sincronizado,error FROM cm_grupos"+where+
@@ -177,7 +181,8 @@ def registrar(permiso):
             cur.execute("SELECT motivo,centro,COUNT(*) cantidad FROM cm_mensajes WHERE motivo IS NOT NULL"
                         " AND motivo<>'EXCLUIDO' GROUP BY motivo,centro")
             motivos=cur.fetchall()
-            cur.execute("SELECT id,tipo,centro,desde,hasta,estado,revisados FROM cm_tareas ORDER BY id DESC LIMIT 10")
+            cur.execute("SELECT id,tipo,centro,desde,hasta,estado,revisados,error FROM cm_meta_tareas"
+                        " ORDER BY estado='error' DESC,id DESC LIMIT 10")
             tareas=cur.fetchall()
         return dict(control=control,resumen=resumen,grupos=grupos,motivos=motivos,tareas=tareas)
 
