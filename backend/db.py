@@ -1709,11 +1709,7 @@ def asegurar_tabla_config() -> None:
             for columna, tipo_sql in (("precio_unitario", "DECIMAL(18,8) NULL"),
                                       ("precio_moneda", "VARCHAR(8) NULL"),
                                       ("precio_categoria", "VARCHAR(20) NULL"),
-                                      ("precio_tarifa_fecha", "DATE NULL"),
-                                      ("cm_precio", "VARCHAR(12) NULL"),
-                                      ("cm_categoria", "VARCHAR(32) NULL"),
-                                      ("cm_fecha", "DATETIME NULL"),
-                                      ("cm_prueba", "TINYINT NOT NULL DEFAULT 0")):
+                                      ("precio_tarifa_fecha", "DATE NULL")):
                 if columna not in columnas_precio:
                     cur.execute(f"ALTER TABLE log_envios ADD COLUMN {columna} {tipo_sql}")
             cur.execute("SELECT COUNT(*) AS n FROM information_schema.STATISTICS"
@@ -1801,7 +1797,6 @@ PERMISOS_VALIDOS = (
     "envio_programado", "envio_programado_directo", "tarifas_editar",
     "envios_decidir", "envios_cancelar",
     "call_center", "call_center_registro", "call_center_reintentar",
-    "clinimetrics_acceso",  # Solo muestra el enlace en el menú de SNW.
 )
 PERMISOS_BASICOS = ["mensajeria", "historial", "plantillas_editar"]
 
@@ -2163,8 +2158,6 @@ def _cargar_config() -> tuple[dict, bool]:
             migrados = False
             for row in cur.fetchall():
                 clave = row["clave"]
-                if clave in ("clinimetrics_token", "clinimetrics_config"):
-                    continue  # Excluir credenciales históricas de la integración retirada.
                 valor = "" if row["valor"] is None else row["valor"]
                 if clave in ("smtp_pass", "wa_token", "wa_verify_token", "wa_app_secret", "gemini_api_key") \
                         and valor.startswith(("dpapi:", "fernet-v1:")):

@@ -9,9 +9,6 @@ venv/
 .env.*
 !.env.example
 config.local.php
-/Clinimetrics/*.private.json
-/Clinimetrics/*.protected
-/Clinimetrics/*.key
 
 # Dependencias / builds
 node_modules/

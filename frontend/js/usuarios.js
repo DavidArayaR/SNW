@@ -25,13 +25,12 @@ const PERM_LABEL = {
   envio_manual: "Crear envíos manuales",
   envio_programado: "Crear envíos programados",
   call_center_registro: "Ver registro de respuestas de call center",
-  clinimetrics_acceso: "Mostrar CliniMetrics en el menú",
   call_center_reintentar: "Reintentar derivaciones de call center",
   envios_decidir: "Aprobar o rechazar envíos",
   envios_cancelar: "Cancelar, pausar o reanudar envíos",
 };
 const _EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]{2,}$/;
-const PERM_PAGINAS = ["mensajeria", "historial", "clinimetrics_acceso"];
+const PERM_PAGINAS = ["mensajeria", "historial"];
 const PERM_ACCIONES = ["plantillas_editar", "plantillas_eliminar", "csv_subir", "pacientes_vaciar",
   "pacientes_ver_datos", "call_center_registro", "call_center_reintentar",
   "envios_decidir", "envios_cancelar"];

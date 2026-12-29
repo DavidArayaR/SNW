@@ -82,7 +82,7 @@ function mostrarTabConfig(anterior = tabConfig) {
   });
   $("#configApiDocs").hidden = tabConfig !== "general";
   $("#btnGuardar").hidden = tabConfig === "logs";
-  $(".config-intro").hidden = $("#btnGuardar").hidden;
+  $(".config-intro").hidden = tabConfig === "logs";
 }
 
 function cambiarTabConfig(destino, { enfocar = false } = {}) {
