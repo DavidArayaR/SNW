@@ -4,6 +4,9 @@ from contextlib import AsyncExitStack
 import logging
 import os
 from pathlib import Path
+from zoneinfo import ZoneInfoNotFoundError
+
+from pymysql.err import OperationalError
 
 from starlette.requests import HTTPConnection
 from starlette.responses import JSONResponse, RedirectResponse
@@ -32,7 +35,13 @@ def configuracion():
         from .app.secrets import dpapi
         archivo = Path(os.environ["LOCALAPPDATA"]) / "ClinicasFinanzas" / "db.protected"
         if archivo.is_file():
-            cfg.db_password = SecretStr(dpapi(archivo.read_bytes(), True).decode("ascii"))
+            try:
+                cfg.db_password = SecretStr(dpapi(archivo.read_bytes(), True).decode("ascii"))
+            except (RuntimeError, OSError, UnicodeError) as exc:
+                raise ConfiguracionPendiente(
+                    "No se pudo leer db.protected. Inicia SNW con la cuenta de Windows "
+                    "que configuró CliniMetrics."
+                ) from exc
     if not cfg.db_password.get_secret_value():
         raise ConfiguracionPendiente("Falta la credencial de CliniMetrics")
     if not check_database(cfg):
@@ -55,18 +64,31 @@ def montar(snw):
     @snw.on_event("startup")
     async def iniciar():
         nonlocal aplicacion
+        fase = "importar la aplicación"
         try:
             from .app.main import create_app
+            fase = "cargar la configuración financiera"
             cfg = await asyncio.to_thread(configuracion)
+            fase = "crear la aplicación"
             api = create_app(cfg)
             # FastAPI no inicia el lifespan de las subaplicaciones montadas.
+            fase = "iniciar las tareas financieras"
             await ciclo.enter_async_context(api.router.lifespan_context(api))
             aplicacion = api
         except ConfiguracionPendiente as exc:
             log.error("CliniMetrics no disponible. %s", exc)
+        except ZoneInfoNotFoundError:
+            log.error("CliniMetrics no disponible. No se pudo cargar America/Santiago. "
+                      "Instala tzdata en el entorno de Python de SNW y reinicia.")
+        except ModuleNotFoundError as exc:
+            log.error("CliniMetrics no disponible. Falta el módulo %s. "
+                      "Revisa requirements.txt en el entorno de SNW.", exc.name)
+        except OperationalError as exc:
+            codigo = exc.args[0] if exc.args and isinstance(exc.args[0], int) else None
+            log.error("CliniMetrics no disponible al %s. MySQL (%s). "
+                      "Revisa el servicio, la conexión y los permisos de la base financiera.", fase, codigo)
         except Exception as exc:
-            log.error("CliniMetrics no disponible (%s). Revisa dependencias, conexión, "
-                      "migraciones, clave y origen público de CliniMetrics.", type(exc).__name__)
+            log.error("CliniMetrics no disponible al %s (%s).", fase, type(exc).__name__)
 
     @snw.on_event("shutdown")
     async def cerrar():

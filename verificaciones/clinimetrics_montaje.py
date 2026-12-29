@@ -68,6 +68,20 @@ class Montaje(unittest.TestCase):
             self.assertEqual(client.get("/clinimetrics/").status_code, 503)
             self.assertEqual(client.get("/").json()["servicio"], "snw")
 
+    def test_diagnostico_de_inicio_sin_exponer_secretos(self):
+        for error, motivo in (
+            (Clinimetrics.ZoneInfoNotFoundError("privado"), "tzdata"),
+            (Clinimetrics.OperationalError(1045, "privado"), "1045"),
+            (ModuleNotFoundError("privado", name="ejemplo"), "ejemplo"),
+        ):
+            self.config.side_effect = error
+            with self.assertLogs("uvicorn.error", "ERROR") as logs, TestClient(self.app) as client:
+                respuesta = client.get("/clinimetrics/")
+                self.assertEqual(respuesta.status_code, 503)
+                self.assertNotIn(motivo, respuesta.text)
+            self.assertIn(motivo, logs.output[0])
+            self.assertNotIn("privado", str(logs.output))
+
     def test_rechaza_base_compartida(self):
         with patch.object(Settings, "from_env", return_value=Settings(db_name="snw_base")), patch.dict(
             "os.environ", DB_NOMBRE="snw_base"
