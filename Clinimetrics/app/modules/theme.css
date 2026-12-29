@@ -1,0 +1,95 @@
+#themeToggle{flex:none;width:32px;height:32px;min-height:32px;padding:5px}
+.loginTop #themeToggle{margin-left:auto;background:transparent;color:white;border-color:#456471}
+.loginTop #themeToggle:hover{background:#1b495b}
+#themeToggle .sun,html[data-theme=dark] #themeToggle .moon{display:none}
+html[data-theme=dark] #themeToggle .sun{display:block}
+@media(max-width:700px){
+  header:has(#themeToggle){padding-inline:10px;gap:4px}
+  header #themeToggle{width:30px}
+  header #connection{padding-inline:4px}
+}
+@media(max-width:370px){
+  header #connection{font-size:0;padding:4px;line-height:8px}
+  header #connection:before{margin:0}
+}
+
+@media screen{
+  html[data-theme=dark]{
+    color-scheme:dark;
+    --canvas:#0b131f;--paper:#142233;--raised:#1d3045;--control:#0f1c2c;
+    --ink:#eff5fd;--muted:#b5c6db;--line:#30465e;--blue:#8dcaff;
+    --plot-blue:#76bcff;--plot-green:#51d8bb;
+    --series-0:#76bcff;--series-1:#51d8bb;--series-2:#ffbe69;--series-3:#b699ff;--series-4:#74d3e8;
+    --action:#1666aa;--hover:#233c56;--shadow:0 2px 6px #0002;
+    --positive:#78e4bc;--success-bg:#103d35;--danger:#ffabb2;--error-bg:#4b242f;
+    --warning:#ffcf84;--warn-bg:#42321f;--info-bg:#1c395b;
+    background:var(--canvas);
+  }
+  html[data-theme=dark] :is(header,article,dialog,fieldset,.moduleBox,.login main,.sheetBar,.daySwitch,.sheetTools,.responsiveTable tr),
+  html[data-theme=dark] section:not(#module),html[data-theme=dark] #module>:is(form,.fields,.scroll),
+  html[data-theme=dark] #sheetNav,html[data-theme=dark] #daily tr,
+  html[data-theme=dark] .donut:after{background:var(--paper);border-color:var(--line)}
+  html[data-theme=dark] .loginTop,html[data-theme=dark] aside{background:#0c202c;border-color:var(--line)}
+  html[data-theme=dark] small,html[data-theme=dark] .metrics h3:before{color:var(--muted)}
+  html[data-theme=dark] button,html[data-theme=dark] .outline,
+  html[data-theme=dark] #invites button:not(.primary){background:var(--raised);border-color:var(--line);color:var(--ink)}
+  html[data-theme] :is(input,select,textarea,button,.outline,.download){transition-property:border-color}
+  html[data-theme=dark] :is(input,select,textarea){background:var(--control);color:var(--ink);border-color:#425b75}
+  html[data-theme=dark] ::placeholder{color:#96abc3}
+  html[data-theme=dark] :focus-visible{outline-color:var(--blue)}
+  html[data-theme=dark] :is(button,.outline):hover{background:var(--hover);border-color:#58718d}
+  html[data-theme=dark] :is(header,aside) button:not(.avatar):not(:hover){background:transparent;color:inherit}
+  html[data-theme=dark] :is(.primary,.download,.avatar),html[data-theme=dark] #invite button.primary,
+  html[data-theme=dark] .clinicPills button[aria-pressed=true]{background:var(--action);color:white;border-color:var(--action)}
+  html[data-theme=dark] :is(.primary,.download,.avatar):hover{background:#2074bb}
+  html[data-theme=dark] dialog::backdrop{background:#020814b8}
+  html[data-theme=dark] :is(.pill,.sheetHead,.modePills,.clinicPills,.donut,th),html[data-theme=dark] .clinicLine>div:last-child,
+  html[data-theme=dark] #daily tfoot :is(tr,td){background:var(--raised);color:var(--muted);border-color:var(--line)}
+  html[data-theme=dark] td{background:var(--paper);border-color:var(--line)}
+  html[data-theme=dark] tbody tr:hover td,html[data-theme=dark] #module .masterDetail tr:hover{background:var(--hover)}
+  html[data-theme=dark] td button,html[data-theme=dark] #sheetNav button{color:var(--muted);background:transparent}
+  html[data-theme=dark] #sheetNav button[aria-current],html[data-theme=dark] .modePills button[aria-pressed=true],
+  html[data-theme=dark] #module .catalogCard .badge{color:var(--blue);background:var(--info-bg)}
+  html[data-theme=dark] .modePills button[aria-pressed=true]{background:#294966;color:var(--ink)}
+  html[data-theme=dark] :is(.success,.expenseTag),html[data-theme=dark] #connection[data-state=online]{background:var(--success-bg);color:var(--positive)}
+  html[data-theme=dark] :is(.warn,#notice,#connection:not([data-state=online]),#inviteStatus:not(:empty),.login output:not(:empty)){
+    color:var(--warning);background:var(--warn-bg);border-color:#795934
+  }
+  html[data-theme=dark] :is(.negative,.expenseTag[data-status=Anulado]){color:var(--danger);background:var(--error-bg)}
+  html[data-theme=dark] dialog output{color:var(--danger)}
+  html[data-theme=dark] .expenseTag:is([data-status="Automático SNW"],[data-status=Recurrente],[data-status=Importado]){
+    color:var(--blue);background:var(--info-bg)
+  }
+  html[data-theme=dark] [data-code]{--clinic:#91caff;--tint:#183d66}
+  html[data-theme=dark] [data-code=MVyS]{--clinic:#79e4d3;--tint:#10413f}
+  html[data-theme=dark] [data-code=CMS]{--clinic:#cdb5ff;--tint:#382c5b}
+  html[data-theme=dark] [data-code=Prosalud]{--clinic:var(--warning);--tint:var(--warn-bg)}
+  html[data-theme=dark] #summary article:last-child,html[data-theme=dark] .metrics article:nth-child(3){border-color:#4479ae}
+  html[data-theme=dark] body[data-view=table_chart] #summary article:last-child span{color:var(--blue)}
+  @media(min-width:701px){
+    html[data-theme=dark] body[data-view=table_chart] #summary article:first-child span:before{color:var(--blue)}
+    html[data-theme=dark] body[data-view=table_chart] #summary article:first-child span:after{background:var(--info-bg)}
+    html[data-theme=dark] body[data-view=table_chart] #summary article:nth-child(2) span:before{color:var(--warning)}
+    html[data-theme=dark] body[data-view=table_chart] #summary article:nth-child(2) span:after{background:var(--warn-bg)}
+  }
+  html[data-theme=dark] .metrics article:nth-child(7) strong{color:var(--warning)}
+  html[data-theme=dark] .sheetHead #sync{background:var(--control);color:var(--muted)}
+  html[data-theme=dark] .sheetHead :is(#presence,.collaborator){border-color:var(--line)}
+  html[data-theme=dark] #daily td:last-child button{color:var(--muted)}
+  html[data-theme=dark] #daily td:last-child button:not(:disabled):hover{background:var(--hover);color:var(--blue)}
+  html[data-theme=dark] #daily :is([data-field]:focus,.selected){background:var(--info-bg);outline-color:var(--blue)}
+  html[data-theme=dark] #daily .unsaved{background:var(--warn-bg)}
+  html[data-theme=dark] #daily tbody td[data-owner]:not([data-owner=""]){background:var(--success-bg)}
+  html[data-theme=dark] #daily [data-owner]::after{color:var(--positive)}
+  html[data-theme=dark] .lineplot svg{fill:var(--muted)}
+  html[data-theme=dark] .lineplot line{stroke:var(--line)}
+  html[data-theme=dark] .lineplot circle{fill:var(--paper)}
+  html[data-theme=dark] .heat span{color:var(--ink)}
+  html[data-theme=dark] .bar i{background:#42baa8}
+  html[data-theme=dark] .bar b,html[data-theme=dark] .bar span{color:#eff5fd}
+  @media(max-width:700px){
+    html[data-theme=dark] #daily tbody td:nth-child(n+3):nth-child(-n+5):not(.selected):not(.unsaved):not([data-owner]:not([data-owner=""])){background:var(--raised)}
+    html[data-theme=dark] #daily tbody td:last-child button:first-child:focus-visible{background:var(--hover)}
+    html[data-theme=dark] .clinicPills{background:var(--paper)}
+  }
+}

@@ -1,0 +1,19 @@
+CREATE TABLE IF NOT EXISTS import_batches (
+ id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+ center_id BIGINT UNSIGNED NOT NULL,
+ actor BIGINT UNSIGNED NOT NULL,
+ fingerprint CHAR(64) NOT NULL,
+ created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ reversed_at DATETIME NULL,
+ kept INT NOT NULL DEFAULT 0,
+ FOREIGN KEY(center_id) REFERENCES centers(id),
+ FOREIGN KEY(actor) REFERENCES users(id),
+ UNIQUE(center_id,fingerprint)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS import_items (
+ batch_id BIGINT UNSIGNED NOT NULL,
+ movement_id BIGINT UNSIGNED PRIMARY KEY,
+ FOREIGN KEY(batch_id) REFERENCES import_batches(id),
+ FOREIGN KEY(movement_id) REFERENCES movements(id)
+) ENGINE=InnoDB;

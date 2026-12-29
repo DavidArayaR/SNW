@@ -218,9 +218,9 @@
     pagina: "extras", href: "extras.html", icono: "fa-toolbox", texto: "Extras",
   }, true) : "";
   // CliniMetrics comprueba su propia sesión y sus permisos financieros.
-  const finanzas = pintarEnlace({
+  const finanzas = puede("clinimetrics_acceso") ? pintarEnlace({
     pagina: "clinimetrics", href: "/clinimetrics/", icono: "fa-coins", texto: "CliniMetrics",
-  }, true);
+  }, true) : "";
   const items = itemsBase + bloqueAdmin + finanzas + extras;
 
   const sidebar = document.getElementById("sidebar");

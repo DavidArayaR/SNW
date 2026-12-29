@@ -1713,13 +1713,9 @@ def asegurar_tabla_config() -> None:
                                       ("cm_precio", "VARCHAR(12) NULL"),
                                       ("cm_categoria", "VARCHAR(32) NULL"),
                                       ("cm_fecha", "DATETIME NULL"),
-                                      ("cm_prueba", "TINYINT NOT NULL DEFAULT 0"),
-                                      ("cm_modificado", "TIMESTAMP(6) DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6)")):
+                                      ("cm_prueba", "TINYINT NOT NULL DEFAULT 0")):
                 if columna not in columnas_precio:
                     cur.execute(f"ALTER TABLE log_envios ADD COLUMN {columna} {tipo_sql}")
-            cur.execute("SHOW INDEX FROM log_envios WHERE Key_name='idx_cm_modificado'")
-            if not cur.fetchone():
-                cur.execute("ALTER TABLE log_envios ADD INDEX idx_cm_modificado(cm_modificado,id)")
             cur.execute("SELECT COUNT(*) AS n FROM information_schema.STATISTICS"
                         " WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='log_envios'"
                         " AND INDEX_NAME='idx_log_envio_destinatario'")
@@ -1805,6 +1801,7 @@ PERMISOS_VALIDOS = (
     "envio_programado", "envio_programado_directo", "tarifas_editar",
     "envios_decidir", "envios_cancelar",
     "call_center", "call_center_registro", "call_center_reintentar",
+    "clinimetrics_acceso",  # Solo muestra el enlace en el menú de SNW.
 )
 PERMISOS_BASICOS = ["mensajeria", "historial", "plantillas_editar"]
 
@@ -2167,7 +2164,7 @@ def _cargar_config() -> tuple[dict, bool]:
             for row in cur.fetchall():
                 clave = row["clave"]
                 if clave in ("clinimetrics_token", "clinimetrics_config"):
-                    continue  # Solo las lee el servicio financiero con su propia autorización.
+                    continue  # Excluir credenciales históricas de la integración retirada.
                 valor = "" if row["valor"] is None else row["valor"]
                 if clave in ("smtp_pass", "wa_token", "wa_verify_token", "wa_app_secret", "gemini_api_key") \
                         and valor.startswith(("dpapi:", "fernet-v1:")):

@@ -1,0 +1,451 @@
+<!doctype html>
+<html data-root="__CF_ROOT__" lang="es-CL">
+<meta charset="utf-8">
+<script src="__CF_ROOT__/modules/urls.js?v=1"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="__CF_ROOT__/modules/theme.js?v=3"></script>
+<link rel="icon" type="image/svg+xml" href="__CF_ROOT__/modules/clinimetrics.svg">
+<title>Planilla de gastos · CliniMetrics</title>
+<link rel="stylesheet" href="__CF_ROOT__/modules/style.css">
+<link rel="stylesheet" href="__CF_ROOT__/modules/stitch.css?v=5">
+<link rel="stylesheet" href="__CF_ROOT__/modules/sheet.css?v=4">
+<link rel="stylesheet" href="__CF_ROOT__/modules/views.css?v=6">
+<link rel="stylesheet" href="__CF_ROOT__/modules/theme.css?v=2">
+
+<style>
+.metaSettings{min-width:0;overflow-wrap:anywhere;grid-column:1/-1}
+.metaSettings h3{margin:22px 0 10px}
+.metaSettings p{margin:8px 0}
+.metaControls{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin:12px 0}
+.metaControls label,.metaControls input{max-width:100%;min-width:0}
+.metaSettings article{padding:16px;border:1px solid var(--line);border-radius:10px;margin:12px 0}
+.metaSettings .metaAccount{display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}
+.metaSettings .metaAccount small{display:block;margin-top:4px;font-variant-numeric:tabular-nums}
+.metaSettings .metaAccount output{flex:1;min-width:120px;text-align:right}
+.metaSettings output[data-error]{color:#c65f27}
+.metaSettings .metaControls label{flex:1 1 155px}
+.metaSettings input[name=meta_token]{width:100%}
+header h1{margin:0 auto 0 0;font-size:18px;color:inherit}
+
+#sources{width:min(780px,94vw);max-width:94vw;max-height:90dvh;overflow:auto;padding:22px}
+#sources .dialogTitle{display:flex;align-items:center;justify-content:space-between;margin-bottom:15px}
+#sources h2{margin:0}
+#sources section[hidden]{display:none}
+#sources section{padding:0;border:0;box-shadow:none}
+#sources label{min-width:0}
+#sources input,#sources select{max-width:100%;min-width:0}
+#sources [role=status]{overflow-wrap:anywhere}
+body[data-view=table_chart] #actions{grid-template-columns:1fr}
+@media(max-width:650px){
+
+ header h1{font-size:16px;min-width:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ header #connection{display:none}
+ #sources{padding:14px}
+ #sources .metaAccount output{text-align:left}
+}
+#pages :is(a,button){display:flex;width:100%;align-items:center;justify-content:flex-start;gap:10px;min-height:42px;padding:8px 10px;color:#dbe8ef;font-size:14px;border-radius:6px}
+#pages button{border-left:2px solid transparent}
+#pages [hidden],#scopeBar[hidden],#shade[hidden]{display:none}
+#pages :is(a,button):hover,#pages [aria-current]{background:#205064;color:white}
+#pages [aria-current]{border-left-color:#55d2ff}
+header h1 a{color:inherit;text-decoration:none}
+@media(min-width:851px){
+  .narrow #pages :is(a,button){justify-content:center;gap:0;font-size:0}
+  .narrow #pages button:before{font-size:19px}
+  .narrow header #logout{display:flex}
+  .narrow #openNav:before{transform:rotate(180deg)}
+}
+@media(max-width:850px){
+  body:has(#sidebar.open){overflow:hidden}
+}
+#scopeBar{display:flex;align-items:center;gap:10px;margin-bottom:15px;flex-wrap:wrap}
+#scopeBar>*{min-width:0;width:auto;max-width:100%}
+@media(max-width:500px){
+
+ header{padding-inline:10px}
+ #scopeBar>*{flex:1}
+}
+.snwReturn{display:flex;align-items:center;gap:10px;border-top:1px solid #345361;color:#e3edf5;text-decoration:none;padding:16px 19px}
+.snwReturn:hover{background:#205064}
+@media(min-width:851px){.narrow .snwReturn{font-size:0;gap:0;justify-content:center}}
+</style>
+<link rel="alternate" data-font media="print" onload="this.media='all'" href="https://fonts.googleapis.com/css2?family=Afacad+Flux:wght@600;700&amp;family=Instrument+Sans:wght@400;500;600&amp;family=Source+Code+Pro:wght@500;600;700&amp;display=swap">
+<link rel="alternate" data-font media="print" onload="this.media='all';document.fonts.load('18px &quot;Material Symbols Outlined&quot;').then(f=>{if(f.length)document.documentElement.classList.add('symbols')})" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined&amp;display=block">
+<script>
+window.addEventListener("load",()=>{
+  for(const link of document.querySelectorAll("link[data-font]"))link.rel="stylesheet";
+},{once:true});
+</script>
+<body data-view="table_chart">
+<div id="shade" hidden></div>
+<aside id="sidebar" aria-label="Navegación">
+  <div class="brand"><img class="brandMark" src="__CF_ROOT__/modules/clinimetrics.svg" width="32" height="32" alt="CliniMetrics"><div>CliniMetrics</div><button id="dismiss" data-icon="close" aria-label="Cerrar menú"></button></div>
+  <nav id="pages" aria-label="Principal"></nav>
+</aside>
+<main>
+<header>
+  <button id="openNav" aria-label="Menú" data-icon="menu_open" aria-controls="sidebar" aria-expanded="false" disabled></button>
+
+  <h1><a href="#Planilla%20de%20gastos">CliniMetrics</a></h1>
+  <span id="connection">Conectando</span>
+
+  <button id="themeToggle" type="button" aria-label="Modo oscuro" aria-pressed="false">
+    <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path class="moon" d="M20.8 13A9 9 0 0 1 11 3.2 9 9 0 1 0 20.8 13Z"/>
+      <g class="sun"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></g>
+    </svg>
+  </button>
+  <button id="profile" class="avatar" aria-label="Perfil" title="Perfil"></button>
+  <button id="logout" aria-label="Salir" title="Cerrar sesión" data-icon="logout"></button>
+</header>
+
+<dialog id="sources" aria-labelledby="sourceTitle">
+  <div class="dialogTitle"><h2 id="sourceTitle">Integraciones</h2><button id="closeSources" data-icon="close" aria-label="Cerrar"></button></div>
+  <section class="metaSettings"></section>
+</dialog>
+<div id="workspace">
+<div id="scopeBar" hidden><select id="center" aria-label="Clínica"></select><input id="month" type="month" required aria-label="Periodo"><span hidden id="permission"></span></div>
+<div class="titleRow"><div><h2 id="heading">Planilla de gastos</h2><p id="message" role="status">Cargando…</p></div><div class="row" id="actions"></div></div>
+<div id="sheetFilters"></div>
+<div id="status" class="row"><span id="presence">Participantes pendientes</span><span id="sync">Sin cambios pendientes</span></div>
+<output id="notice" role="alert"></output>
+<div id="summary" hidden><article><span data-icon="fact_check" data-short="Pagado">Pagado</span><strong></strong></article><article><span data-icon="schedule">Por pagar</span><strong></strong></article><article><span data-icon="payments">Total del día</span><strong></strong></article></div>
+<dialog id="invites" hidden aria-labelledby="inviteTitle">
+<div class="dialogTitle"><h3 id="inviteTitle">Invitar nuevo usuario</h3><button type="button" id="closeInvite" data-icon="close" aria-label="Cerrar invitación"></button></div>
+<form id="invite">
+<div class="row">
+<label>Correo electrónico<input name="email" type="email" required maxlength="254"></label>
+<label>Rol<select name="role"><option value="viewer">Consulta</option><option value="editor">Editor</option><option value="admin">Administrador</option></select></label>
+</div>
+<fieldset><legend>Clínicas autorizadas</legend><div class="row" id="scope"></div></fieldset>
+<output id="inviteStatus" role="status"></output>
+<div class="row dialogActions"><button type="button" id="cancelInvite">Cancelar</button><button type="submit" class="primary">Enviar invitación</button></div>
+</form>
+</dialog>
+<section id="module" hidden></section>
+</div></main>
+<dialog id="standardDialog"><form method="dialog"><h2 id="title"></h2><p id="body"></p><div class="row"><button value="cancel">Cerrar</button><button id="confirm" value="ok">Confirmar</button></div></form></dialog>
+<script src="__CF_ROOT__/modules/stitch.js?v=simple4"></script>
+<script defer src="__CF_ROOT__/modules/catalog.js?v=6"></script>
+<script defer src="__CF_ROOT__/modules/sync.js?v=7"></script>
+
+<script defer src="__CF_ROOT__/modules/gmail.js?v=3"></script>
+<script defer src="__CF_ROOT__/modules/meta.js?v=simple3"></script>
+<script defer src="__CF_ROOT__/modules/settings.js?v=simple6"></script>
+<script defer src="__CF_ROOT__/modules/periods.js?v=7"></script>
+<script defer src="__CF_ROOT__/modules/views.js?v=4"></script>
+<script defer src="__CF_ROOT__/modules/history.js?v=5"></script>
+<script defer src="__CF_ROOT__/modules/reports.js?v=simple5"></script>
+<script defer src="__CF_ROOT__/modules/grid.js?v=4"></script>
+<script defer src="__CF_ROOT__/modules/overview.js?v=7"></script>
+
+<script defer src="__CF_ROOT__/modules/sheet.js?v=simple5"></script>
+<script defer src="__CF_ROOT__/modules/daily.js?v=simple5"></script>
+
+<script>
+const demoMode=false;
+const apiFetch=(path,options)=>fetch(cfURLs.path(path),options);
+const failedModules=[];
+window.addEventListener("error",event=>{
+  if(event.target instanceof HTMLScriptElement)failedModules.push(new URL(event.target.src).pathname.split("/").pop());
+},true);
+const $=s=>document.querySelector(s);
+const roles={admin:"Administrador",editor:"Editor",viewer:"Consulta"};
+const clp=new Intl.NumberFormat("es-CL",{style:"currency",currency:"CLP"});
+let profile, socket, generation=0, retry, retryDelay=3000;
+// La conexión, los borradores y las escrituras siempre pertenecen a un centro real.
+let activeId="",preferredScope=null;
+const allSelected=()=>center.value==="all";
+const pages=$("#pages"),sidebar=$("#sidebar"),navToggle=$("#openNav");
+const smallScreen=matchMedia("(max-width:850px)");
+function setNavigation(open=false){
+  const mobile=smallScreen.matches,overlay=mobile&&open;
+  sidebar.classList.toggle("open",overlay);
+  sidebar.inert=mobile&&!overlay;
+  $("#shade").hidden=!overlay;
+  $("main").inert=overlay;
+  const expanded=mobile?overlay:!document.body.classList.contains("narrow");
+  navToggle.setAttribute("aria-expanded",String(expanded));
+  navToggle.title=navToggle.ariaLabel=expanded?"Contraer menú":"Abrir menú";
+  if(overlay)$("#dismiss").focus();
+  else if(mobile&&sidebar.contains(document.activeElement))navToggle.focus();
+}
+navToggle.onclick=()=>{
+  if(smallScreen.matches)return setNavigation(true);
+  const narrow=document.body.classList.toggle("narrow");
+  try{localStorage.setItem(cfURLs.storage("sidebar/"+profile.id),narrow?"compact":"full")}catch{}
+  setNavigation();
+};
+$("#shade").onclick=$("#dismiss").onclick=()=>setNavigation();
+document.addEventListener("keydown",event=>{
+  if(event.key==="Escape"&&sidebar.classList.contains("open"))setNavigation();
+});
+smallScreen.addEventListener("change",()=>setNavigation());
+setNavigation();
+for(const [name,[icon]] of Object.entries(views)){
+  const link=document.createElement("a");
+  link.href="#"+encodeURIComponent(name);link.dataset.icon=icon;link.textContent=name;
+  link.title=name;link.setAttribute("aria-label",name);
+  link.onclick=()=>setNavigation();
+  pages.append(link);
+}
+const sourcesLink=document.createElement("button");
+sourcesLink.dataset.icon="hub";sourcesLink.textContent="Integraciones";
+sourcesLink.title="Integraciones";sourcesLink.setAttribute("aria-label","Integraciones");
+sourcesLink.onclick=()=>{setNavigation();openSources()};
+pages.append(sourcesLink);
+if(cfURLs.root){
+  const back=document.createElement("a");
+  back.href="/";back.textContent=back.title="Volver a SNW";
+  back.dataset.icon="logout";back.setAttribute("aria-label",back.title);
+  sidebar.append(back);back.className="snwReturn";
+}
+function applyScope(){
+  const supportsAll=["table_chart","summarize"].includes(document.body.dataset.view);
+  const all=center.querySelector('[value="all"]');
+  if(all)all.disabled=!supportsAll;
+  center.value=supportsAll&&preferredScope!==false?"all":activeId;
+  sourcesLink.hidden=!profile.global_admin;
+
+  if(!profile.global_admin&&$("#sources").open)$("#sources").close();
+}
+function populateCenters(){
+  const list=profile.centers;
+  if(!list.some(c=>String(c.id)===activeId))activeId=list.length?String(list[0].id):"";
+  center.replaceChildren(...list.map(c=>new Option(c.code,c.id)));
+  if(list.length)center.prepend(new Option("Todas las clínicas","all"));
+  center.value=activeId;
+}
+const center=$("#center"), month=$("#month"), modal=$("#standardDialog");
+function dialog(title,body,confirm=false){
+  $("#title").textContent=title; $("#body").textContent=body;
+  $("#confirm").hidden=!confirm; modal.returnValue="cancel"; modal.showModal();
+}
+$("#logout").onclick=()=>dialog("Cerrar sesión","¿Quieres salir de CliniMetrics?",true);
+modal.onclose=async()=>{
+  if(modal.returnValue!=="ok")return;
+  try{const r=await apiFetch("/api/logout",{method:"POST"});if(!r.ok)throw Error();location.replace(cfURLs.path("/access"))}
+  catch{$("#notice").textContent="No se pudo cerrar la sesión."}
+};
+$("#profile").onclick=()=>profile&&dialog(profile.name,profile.email+" · "+$("#permission").textContent);
+
+$("#closeSources").onclick=()=>$("#sources").close();
+async function get(path){
+
+  const response=await apiFetch("/api/"+path,{cache:"no-store",headers:profile?{"X-CF-User":String(profile.id)}:{}});
+  if(response.status===401){location.replace(cfURLs.path("/access"));throw Error("Sesión vencida")}
+  if(!response.ok)throw Error(response.status===403?"No tienes permiso para consultar este centro.":"No se pudieron cargar los datos.");
+  return (await response.json()).data;
+}
+// El WebSocket sigue a la clínica seleccionada. Revisar también las demás en el consolidado.
+let refreshingAll=false;
+setInterval(async()=>{
+  const refresh=$("#module").refreshAll;
+  if(demoMode||!refresh||refreshingAll||document.hidden)return;
+  refreshingAll=true;
+  try{await refresh()}
+  catch{if(refresh===$("#module").refreshAll)$("#notice").textContent="No se pudo actualizar el consolidado."}
+  finally{refreshingAll=false}
+},15000);
+function clearData(){
+  $("#sheetFilters").replaceChildren();
+  $("#sheetFilters").after($("#status"));
+  if($("#invites").open)$("#invites").close();
+  $("#invites").hidden=true;
+
+  $(".titleRow>div").append($("#message"));
+  $(".dateNav")?.remove();
+
+  $("#module").refreshSheet=null;
+  $("#module").refreshAll=null;
+  $("#module").dispose?.();$("#module").dispose=null;
+  $("#module").refresh=null;$("#module").hidden=true;$("#module").replaceChildren();
+  $("#actions").replaceChildren();$("#module").className="";
+  generation++;$("#summary").hidden=true;
+  for(const node of document.querySelectorAll("article strong"))node.textContent="";
+}
+async function render(){
+  clearData();
+
+  const current=generation;
+  const chosen=profile?.centers.find(c=>String(c.id)===activeId);
+  if(!chosen){$("#message").textContent="No tienes centros asignados.";return}
+  $("#permission").textContent=roles[chosen.role];
+  const links=Array.from(pages.querySelectorAll("a"));
+  const link=links.find(a=>a.hash===location.hash)||links[0];
+  for(const a of links){
+    a.hidden=views[a.textContent][2]===true&&chosen.role!=="admin";
+    a.toggleAttribute("aria-current",a===link);
+  }
+  $("#openNav").disabled=false;
+  const name=link.textContent,[view,heading]=views[name];
+  document.body.dataset.view=view;
+  $("header h1 a").textContent=view==="table_chart"?"Planilla de gastos":name;
+  document.title=name+" · CliniMetrics";
+  applyScope();
+  $("#scopeBar").hidden=view==="table_chart";
+  month.hidden=!["summarize","category"].includes(view);
+  $("#heading").dataset.short=$("#heading").textContent=heading;
+  $("#message").textContent="";
+  $("#status").hidden=view!=="table_chart";
+  $("#sync").textContent=pending.size?"Cambios pendientes":"Todos los cambios guardados";
+  if(link.hidden){$("#message").textContent="No tienes permiso en esta clínica.";return}
+  if(name==="Configuración")return settingsView(chosen);
+  if(name==="Reportes")return statsView(chosen,current,true).catch(e=>{
+    if(current===generation)$("#message").textContent=e.message;
+  });
+  if(name==="Historial de cambios")return historyView(chosen,current);
+  if(link.textContent==="Usuarios e invitaciones"){
+    $("#message").textContent="El enlace vence en 48 horas y solo se puede utilizar una vez.";
+    $("#invites").hidden=false;
+    if(!demoMode)action("Invitar usuario","add",()=>{
+      $("#inviteStatus").textContent="";
+      $("#invites").showModal();
+    },true);
+    teamView(chosen,current);
+    $("#scope").replaceChildren();
+    for(const c of profile.centers.filter(c=>c.role==="admin")){
+      const label=document.createElement("label"),box=document.createElement("input");
+      box.type="checkbox";box.name="centers";box.value=c.id;box.checked=c.id===chosen.id;
+      label.append(box,c.code);$("#scope").append(label);
+    }
+    return;
+  }
+  return moduleView(name,chosen,current);
+}
+const cursors=new Map(),sequences=new Map();
+function orderedEvents(id,batch){
+  const seen=new Map(),result=[];
+  let gap=false;
+  for(const ev of [...batch].sort((a,b)=>a.id-b.id)){
+    const key=id+"/"+ev.period;
+    const old=seen.get(key)??sequences.get(key)??0;
+    if(ev.id<=(cursors.get(id)||0)||ev.seq<=old)continue;
+    if(ev.seq!==old+1)gap=true;
+    seen.set(key,ev.seq);result.push(ev);
+  }
+  return {seen,result,gap};
+}
+async function receive(ws,id,packet){
+  if(ws!==socket||activeId!==id)return;
+  const {seen,result,gap}=orderedEvents(id,packet.events);
+  if(!result.length)return;
+  if(gap)result.push({entity:"catalog"},{entity:"movement",period:month.value});
+  if(result.some(e=>e.entity==="centers"))await refreshCenters();
+  if(ws!==socket||activeId!==id)return;
+  const refresh=$("#module").refresh;
+  if(refresh)await refresh(result);
+  else await render();
+  for(const [key,seq] of seen)sequences.set(key,seq);
+  cursors.set(id,Math.max(...result.map(e=>e.id||0)));
+}
+function connect(){
+  if(demoMode){
+    $("#presence").textContent="Vista de ejemplo";
+    $("#connection").textContent="Demo";
+    return;
+  }
+  clearTimeout(retry);
+  if(socket)socket.close();
+  $("#presence").textContent="Sin participantes";
+  if(!activeId){$("#connection").textContent="Sin centro";return}
+  $("#connection").textContent="Conectando";
+  const ws=socket=new WebSocket(cfURLs.socket("/api/centers/"+activeId+"/events?after="+(cursors.get(activeId)||0)));
+  ws.onmessage=e=>{
+    if(ws!==socket)return;
+    retryDelay=3000;
+    $("#connection").textContent="En línea";
+    const packet=JSON.parse(e.data);
+    liveLocks=packet.locks||[];paintLocks();
+    if(!ws.synced){ws.synced=true;retryQueue(activeId)}
+    const people=$("#presence");people.replaceChildren();
+    for(const user of packet.presence){
+      const badge=node("span",user.name.trim().split(/\s+/).slice(0,2).map(n=>n[0]).join("").toUpperCase(),"collaborator");
+      badge.title=user.name;
+      badge.style.background=["#00467d","#0f766e","#6d28d9","#b45309"][people.childElementCount%4];
+      people.append(badge);
+    }
+    const count=packet.presence.length;
+    people.append(node("span",count+(count===1?" usuario activo":" usuarios activos"),"peopleCount"));
+    if(packet.events.length){
+      const id=activeId;
+      ws.queue=(ws.queue||Promise.resolve()).then(()=>receive(ws,id,packet)).catch(()=>{
+        if(ws===socket){
+          $("#notice").textContent="No se pudo actualizar la vista. Reconectando…";
+          ws.close();
+        }
+      });
+    }
+  };
+  ws.onclose=e=>{
+    if(ws!==socket)return;
+    $("#connection").textContent="Sin conexión";$("#presence").textContent="Sin participantes";
+    if(e.code===1008){
+      clearData();document.querySelectorAll("dialog[open]").forEach(box=>box.close());
+      $("#message").textContent="Acceso revocado o sesión vencida.";
+      $("#permission").textContent="Sin acceso";return;
+    }
+    state("Sin conexión · Se conservan los borradores");
+    retry=setTimeout(connect,retryDelay);
+    retryDelay=Math.min(retryDelay*2,30000);
+  };
+}
+$("#cancelInvite").onclick=$("#closeInvite").onclick=()=>$("#invites").close();
+$("#invite").onsubmit=async event=>{
+  event.preventDefault();
+  const form=event.target,values=new FormData(form);
+  const centers=values.getAll("centers").map(Number);
+  if(!centers.length){$("#inviteStatus").textContent="Selecciona una clínica.";return}
+  const button=form.querySelector("button[type=submit]");
+  const email=values.get("email"),role=values.get("role");
+  button.disabled=true;
+  $("#inviteStatus").textContent="Enviando invitación…";$("#notice").textContent="";
+  try{
+    const response=await apiFetch("/api/invitations",{method:"POST",headers:{"Content-Type":"application/json","X-CF-User":String(profile.id)},
+      body:JSON.stringify({email,role,centers})});
+    if(!response.ok)throw Error(({403:"Permisos insuficientes.",409:"La cuenta ya existe.",503:"Correo no disponible."})[response.status]||"No se pudo enviar la invitación.");
+    $("#invites").close();state("Invitación enviada");
+    if(!$("#invites").hidden)panel.refresh?.([]);
+    if(form.elements.email.value===email)form.elements.email.value="";
+  }catch(error){
+    $("#inviteStatus").textContent=error.message;
+    state("Invitación sin enviar");
+  }finally{button.disabled=false}
+};
+window.onhashchange=render;
+center.onchange=async()=>{
+  const next=center.value;
+  preferredScope=next==="all";
+  if(preferredScope||next===activeId)return render();
+  if(!profile.centers.some(c=>String(c.id)===next))return;
+  activeId=next;
+  clearData();
+  try{await recover(next)}catch{}
+  if(activeId===next){connect();render()}
+};
+month.onchange=render;
+
+window.addEventListener("DOMContentLoaded",async()=>{
+  try{
+    if(failedModules.length||typeof moduleView!=="function"||typeof daily!=="function"||typeof openSources!=="function"){
+      $("#message").textContent="No se cargaron los módulos. Reinicia el servidor y actualiza la página. "+failedModules.join(", ");
+      return;
+    }
+    profile=await get("me");
+
+    try{document.body.classList.toggle("narrow",localStorage.getItem(cfURLs.storage("sidebar/"+profile.id))==="compact")}catch{}
+    setNavigation();
+    loadPreferences();
+
+    for(const badge of document.querySelectorAll(".avatar"))badge.textContent=profile.name.split(/\s+/).slice(0,2).map(v=>v[0]).join("").toUpperCase();
+    $("#connection").dataset.state="connecting";
+    new MutationObserver(()=>$("#connection").dataset.state=$("#connection").textContent==="En línea"?"online":"offline").observe($("#connection"),{childList:true});
+    if(!profile.centers.length)$("#status").hidden=true;
+    month.value=(await get("health")).date.slice(0,7);
+    populateCenters();
+    if(activeId)try{await recover(activeId)}catch{}
+    connect();render();
+  }catch(e){$("#message").textContent=e.message}
+});
+</script>
+</html>

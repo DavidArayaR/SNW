@@ -21,7 +21,7 @@ function toast(msg, tipo = "ok") {
 toastEl.addEventListener("click", () => toastEl.classList.remove("visible"));
 
 const cont = $("#secciones");
-const idsTabs = ["general", "whatsapp", "clinicas", "correo", "integraciones", "respuestas", "rendimiento", "clinimetrics", "logs"];
+const idsTabs = ["general", "whatsapp", "clinicas", "correo", "integraciones", "respuestas", "rendimiento", "logs"];
 let tabConfig = "general";
 let logSeleccionado = "";
 let peticionLog = 0;
@@ -81,9 +81,8 @@ function mostrarTabConfig(anterior = tabConfig) {
     panel.hidden = panel.dataset.configPanel !== tabConfig;
   });
   $("#configApiDocs").hidden = tabConfig !== "general";
-  $("#btnGuardar").hidden = ["logs","clinimetrics"].includes(tabConfig);
+  $("#btnGuardar").hidden = tabConfig === "logs";
   $(".config-intro").hidden = $("#btnGuardar").hidden;
-  if (tabConfig === "clinimetrics") $("#config-panel-clinimetrics")?.abrir?.();
 }
 
 function cambiarTabConfig(destino, { enfocar = false } = {}) {
@@ -645,7 +644,6 @@ function render(secciones) {
     paneles[id] = grupo;
   }
   agregarFormularioClinica(paneles.clinicas);
-  window.montarCliniMetrics(paneles.clinimetrics, authHeaders, toast);
 
   for (const s of secciones) {
     const panel = document.createElement("section");

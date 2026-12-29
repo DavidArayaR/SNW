@@ -1,0 +1,123 @@
+<!doctype html>
+<html data-root="__CF_ROOT__" lang="es-CL">
+<meta charset="utf-8">
+<script src="__CF_ROOT__/modules/urls.js?v=1"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="__CF_ROOT__/modules/theme.js?v=1"></script>
+<link rel="icon" type="image/svg+xml" href="__CF_ROOT__/modules/clinimetrics.svg">
+<title>Acceso · CliniMetrics</title>
+<link rel="stylesheet" href="__CF_ROOT__/modules/stitch.css?v=5">
+<link rel="stylesheet" href="__CF_ROOT__/modules/theme.css?v=2">
+<style>
+.passwordField{position:relative}
+.login #password{padding-right:46px}
+#password::-ms-reveal{display:none}
+.login #passwordToggle{position:absolute;right:1px;bottom:1px;width:42px;height:40px;min-height:40px;padding:0;border:0;background:transparent;color:inherit;display:grid;place-items:center}
+.login #passwordToggle:hover{background:rgba(128,128,128,.14)}
+#passwordToggle:focus-visible{outline:2px solid currentColor;outline-offset:-4px}
+#passwordToggle .slash{display:none}
+#passwordToggle[aria-pressed="true"] .slash{display:block}
+</style>
+<link rel="alternate" data-font media="print" onload="this.media='all'" href="https://fonts.googleapis.com/css2?family=Afacad+Flux:wght@600;700&amp;family=Instrument+Sans:wght@400;500;600&amp;display=swap">
+<script>
+window.addEventListener("load",()=>{
+  for(const link of document.querySelectorAll("link[data-font]"))link.rel="stylesheet";
+},{once:true});
+</script>
+<body class="login">
+<div class="loginTop"><div class="brand"><img class="brandMark" src="__CF_ROOT__/modules/clinimetrics.svg" alt="" width="32" height="32"><div>CliniMetrics<small>Cada gasto cuenta.</small></div><button id="themeToggle" type="button" aria-label="Modo oscuro" aria-pressed="false">
+    <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path class="moon" d="M20.8 13A9 9 0 0 1 11 3.2 9 9 0 1 0 20.8 13Z"/>
+      <g class="sun"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></g>
+    </svg>
+  </button></div></div>
+<main>
+<h1>Iniciar sesión</h1>
+<p id="help"></p>
+<form>
+<label>Correo electrónico<input name="email" type="email" autocomplete="email" required></label>
+<label>Nombre completo<input name="name" autocomplete="name" maxlength="150" required></label>
+<div class="passwordField">
+  <label>Contraseña<input id="password" name="password" type="password" maxlength="256" required></label>
+  <button type="button" id="passwordToggle" aria-controls="password" aria-label="Mostrar contraseña" aria-pressed="false">
+    <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/>
+      <circle cx="12" cy="12" r="3"/>
+      <path class="slash" d="M3 3 21 21"/>
+    </svg>
+  </button>
+</div>
+<button type="submit" class="primary">Ingresar</button>
+</form>
+<output role="status"></output>
+<button id="other">Recuperar contraseña</button>
+</main>
+<script>
+const form=document.querySelector("form"), title=document.querySelector("h1");
+const other=document.querySelector("#other"), statusBox=document.querySelector("output");
+const submit=form.querySelector("button[type=submit]");
+const password=form.elements.password, toggle=document.querySelector("#passwordToggle");
+function revealPassword(visible){
+  password.type=visible?"text":"password";
+  toggle.setAttribute("aria-pressed",String(visible));
+  toggle.title=visible?"Ocultar contraseña":"Mostrar contraseña";
+  toggle.setAttribute("aria-label",toggle.title);
+}
+toggle.onclick=()=>revealPassword(password.type==="password");
+const params=new URLSearchParams(location.hash.slice(1));
+history.replaceState(null,"",location.pathname);
+const views={
+  login:["Iniciar sesión","Ingresar","email","password"],
+  forgot:["Recuperar contraseña","Enviar enlace","email"],
+  invite:["Aceptar invitación","Crear cuenta","name","password"],
+  reset:["Nueva contraseña","Guardar contraseña","password"]
+};
+let mode;
+function show(next,message=""){
+  mode=next;
+  const [heading,action,...fields]=views[mode];
+  title.textContent=heading;
+  document.getElementById("help").textContent=({
+    login:"Plataforma de gestión financiera y control presupuestario",
+    invite:"Completa tu nombre y crea una contraseña de al menos 12 caracteres.",
+    forgot:"Ingresa tu correo para solicitar un enlace de recuperación.",
+    reset:"Elige una contraseña de al menos 12 caracteres."
+  })[mode];
+  submit.textContent=action;
+  form.reset();
+  revealPassword(false);
+  for(const input of form.querySelectorAll("input")){
+    input.disabled=!fields.includes(input.name);
+    (input.closest(".passwordField")||input.parentElement).hidden=input.disabled;
+  }
+  form.elements.password.autocomplete=mode==="login"?"current-password":"new-password";
+  form.elements.password.minLength=mode==="login"?1:12;
+  form.elements.password.placeholder=mode==="login"?"":"Mínimo 12 caracteres";
+  other.textContent=mode==="login"?"Recuperar contraseña":"Volver al inicio de sesión";
+  statusBox.textContent=message;
+}
+show(params.has("invite")?"invite":params.has("reset")?"reset":"login");
+other.onclick=()=>show(mode==="login"?"forgot":"login");
+form.onsubmit=async event=>{
+  event.preventDefault();
+  revealPassword(false);
+  submit.disabled=other.disabled=true;
+  statusBox.textContent="Procesando…";
+  const data=Object.fromEntries(new FormData(form));
+  if(mode==="invite"||mode==="reset")data.token=params.get(mode);
+  try{
+    const response=await fetch(cfURLs.api(mode==="invite"?"accept":mode),{
+      method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)
+    });
+    if(!response.ok){
+      statusBox.textContent=response.status===429?"Demasiados intentos. Espera un minuto.":response.status>=500?"Servicio no disponible.":mode==="login"?"Correo o contraseña incorrectos.":"Revisa los datos o solicita un nuevo enlace.";
+    }else if(mode==="login"){
+      location.replace(cfURLs.path("/"));
+    }else{
+      show("login",mode==="forgot"?"Si la cuenta existe, recibirás un enlace de recuperación.":"Ya puedes iniciar sesión.");
+    }
+  }catch{statusBox.textContent="No se pudo conectar al servidor."}
+  finally{submit.disabled=other.disabled=false}
+};
+</script>
+</html>

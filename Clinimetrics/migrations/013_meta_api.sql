@@ -1,0 +1,14 @@
+CREATE TABLE IF NOT EXISTS meta_api_settings (
+    id TINYINT PRIMARY KEY CHECK (id=1),
+    api_version VARCHAR(12) NOT NULL DEFAULT 'v27.0',
+    access_token BLOB NULL,
+    enabled BOOLEAN NOT NULL DEFAULT FALSE,
+    version INT UNSIGNED NOT NULL DEFAULT 1,
+    updated_by BIGINT UNSIGNED NULL,
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    next_sync DATETIME NULL,
+    last_sync DATETIME NULL,
+    last_result JSON NULL,
+    FOREIGN KEY(updated_by) REFERENCES users(id)
+);
+INSERT INTO meta_api_settings(id) VALUES(1) ON DUPLICATE KEY UPDATE id=id;

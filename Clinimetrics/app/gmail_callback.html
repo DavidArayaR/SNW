@@ -1,0 +1,22 @@
+<!doctype html>
+<html data-root="__CF_ROOT__" lang="es"><meta charset="utf-8">
+<script src="__CF_ROOT__/modules/urls.js?v=1"></script><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gmail · CliniMetrics</title>
+<link rel="stylesheet" href="__CF_ROOT__/modules/stitch.css">
+<body class="login"><main><h1>Conexión con Gmail</h1>
+<p role="status">Verificando autorización…</p><a href="__CF_ROOT__/#Configuraci%C3%B3n">Volver a Configuración</a></main>
+<script>
+const query=new URLSearchParams(location.search);
+history.replaceState(null,"",location.pathname);
+(async()=>{
+  try{
+    if(!query.get("code")||!query.get("state"))throw Error();
+    const response=await fetch(location.pathname,{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({code:query.get("code"),state:query.get("state")})});
+    if(!response.ok)throw Error();
+    location.replace(cfURLs.path("/#Configuraci%C3%B3n"));
+  }catch{
+    document.querySelector("p").textContent="No se pudo conectar Gmail. Revisa la sesión, el permiso de lectura y la cuenta de prueba de Google. Vuelve a iniciar la conexión.";
+  }
+})();
+</script></body></html>

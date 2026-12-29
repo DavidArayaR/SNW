@@ -1,0 +1,268 @@
+/* Dimensiones compartidas por las vistas de Stitch */
+:root{--heading:"Afacad Flux",Arial,sans-serif;--shadow:none}
+body{font:400 14px/20px "Instrument Sans",Arial,sans-serif}
+header{padding-inline:24px}
+header h1{border-left:1px solid var(--line);padding-left:12px;line-height:16px}
+#connection{border-radius:6px;font-weight:600}
+#scopeToggle,#mobileAlerts{display:none}
+nav{padding:12px 8px}
+nav a{height:34px;gap:10px;font:500 13px/18px "Instrument Sans",Arial,sans-serif}
+nav a[aria-current]{border-left-color:white}
+nav small{margin:24px 8px 4px;font-size:12px;letter-spacing:.3px}
+.titleRow{margin-bottom:16px}
+#message{font:400 12px/16px "Instrument Sans",Arial,sans-serif;letter-spacing:.1px;margin:0}
+#actions button,#actions a{min-height:36px;font:600 14px/20px "Instrument Sans",Arial,sans-serif;gap:8px}
+#actions select,#actions input{width:auto;min-height:32px;padding:4px 8px;font-size:13px}
+h3,#module h3{font:600 16px/22px var(--heading)}
+#module .metrics h3,.viewMetrics article h3,#module .viewMetrics h3{font:500 13px/18px "Instrument Sans",Arial,sans-serif;color:var(--muted);margin:0;letter-spacing:.1px}
+.viewMetrics,.masterDetail,.reportLayout,.statCharts{display:grid;gap:16px;grid-template-columns:repeat(4,minmax(0,1fr));min-width:0}
+.viewMetrics article{display:grid;align-content:start;gap:8px;padding:16px}
+.viewMetrics strong{font:700 24px/30px var(--mono);letter-spacing:-.3px}
+.viewMetrics small{font-size:12px}
+.masterDetail{grid-template-columns:minmax(0,2fr) minmax(295px,1fr);align-items:start}
+.masterDetail>section,.reportLayout>section,.statCharts>*{min-width:0;overflow-wrap:anywhere}
+.masterDetail section:empty{display:none}
+.masterDetail section>h3,.viewTable h3,.reportLayout h3,.settingsGrid h3{padding-bottom:10px;border-bottom:1px solid var(--line);margin-bottom:10px}
+.masterDetail section>p+h3{margin-top:14px}
+.masterDetail tbody tr{cursor:pointer}
+.masterDetail td,.masterDetail th,.viewTable td{white-space:normal;padding:10px 8px}
+#module .masterDetail td button{padding:4px 6px;font-size:12px}
+#module .periodControls{order:5}
+#module details>summary{cursor:pointer;color:var(--blue);font-weight:600}
+.viewDialog{width:min(620px,94vw);max-height:88vh;overflow:auto}
+.viewDialog>button{float:right;min-height:28px;padding:3px}
+.viewDialog output{color:#b91c1c;display:block}
+#module .viewDialog .fields{grid-template-columns:repeat(2,minmax(0,1fr))}
+#module .fields input,#module .fields select{min-width:0;max-width:100%}
+.reportLayout{grid-template-columns:minmax(300px,5fr) minmax(0,7fr);align-items:start}
+.reportLayout .fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));margin-bottom:16px}
+.reportLayout .download{padding:6px;font-size:12px;flex:1;justify-content:center}
+.reportLayout .row{margin-bottom:12px}
+#module .reportLayout .cards{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:14px 0}
+.reportLayout .cards article{background:var(--canvas);padding:10px;font-size:12px}
+.reportLayout .cards strong{font:600 15px/20px var(--mono)}
+.reportLayout .viewTable{border:0;padding:0}
+.reportLayout h2{color:var(--blue);font-size:22px}
+.statCharts{grid-template-columns:repeat(2,minmax(0,1fr));margin:16px 0}
+.statCharts article{min-height:235px}
+.statCharts h3{margin-bottom:14px}
+.statCharts .heat{grid-template-columns:repeat(7,minmax(0,1fr))}
+#module .statCharts .heat span{height:34px}
+body[data-view=monitoring] .reportResults>.cards:first-child{grid-template-columns:repeat(4,minmax(0,1fr))}
+body[data-view=monitoring] .reportResults>p{display:inline-block;margin:6px 12px 0 0;font-size:12px}
+body[data-view=monitoring] #actions .modePills button{min-height:26px;font-size:12px}
+body[data-view=monitoring] #module>.row:empty{display:none}
+#module.settingsGrid:not([hidden]){grid-template-columns:repeat(2,minmax(0,1fr))}
+.settingsGrid section:last-child{grid-column:1/-1}
+.settingsGrid .setting b{font:400 14px/20px "Instrument Sans",Arial,sans-serif;padding:6px 10px;border:1px solid var(--line);border-radius:6px}
+#module .catalogCard{border:1px solid var(--line);padding:16px}
+.catalogCard .pill{float:right}
+.catalogCard h3{margin:8px 0}
+.catalogCard button{position:absolute;bottom:8px;right:8px;font-size:12px;min-height:26px;padding:4px 6px}
+.catalogCard p:last-of-type{padding-right:54px;font-size:12px}
+#module .catalogCard strong{font:600 18px/24px var(--mono)}
+#module .catalogCard .badge{border:none;background:#eaf1ff;color:var(--blue);padding:6px}
+body[data-view=hub] #module>.cards{grid-template-columns:repeat(2,minmax(0,1fr))}
+body[data-view=mail] #module>.split{grid-template-columns:minmax(0,2fr) minmax(290px,1fr)}
+@media(min-width:851px){
+ #module .plots{grid-template-columns:repeat(2,minmax(0,1fr))}
+ body[data-view=category] #module>.cards{grid-template-columns:repeat(4,minmax(0,1fr))}
+ #daily th{white-space:normal;font-weight:600}
+ #daily th:nth-child(3){width:130px}
+ #daily th:nth-child(4){width:95px}
+ #daily td:nth-child(2){white-space:normal}
+ #daily td{height:45px}
+ .daySwitch input{width:96px;font-size:12px;padding:0 4px}
+ .clinicPills button,.modePills button{font-weight:600}
+}
+@media(max-width:1050px){
+ .masterDetail,.reportLayout,body[data-view=mail] #module>.split{grid-template-columns:minmax(0,1fr)}
+ .viewMetrics{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:850px){
+ #workspace{padding:12px 12px 84px}
+ header h1{border:0;padding-left:0}
+ header #selectors:not(.expanded){display:none}
+ #scopeToggle,#selectors.expanded #mobileAlerts{display:flex}
+ #connection{padding:2px 6px}
+ #actions{gap:6px}
+ body:not([data-view=table_chart]) .titleRow{align-items:start;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin-bottom:12px}
+ body:not([data-view=table_chart]) #heading{font-size:0;line-height:0}
+ body[data-view=table_chart] #heading:before{font:600 22px/28px var(--heading)}
+ body:not([data-view=table_chart]) #heading:before{content:attr(data-short);font:700 22px/28px var(--heading);letter-spacing:-.2px}
+ #message{font-size:12px;line-height:16px}
+ #actions button,#actions a{font-size:12px;min-height:32px;padding:5px 8px;gap:4px}
+ #actions button[data-short]{font-size:0;gap:0}
+ #actions button[data-short]:after{content:attr(data-short);font-size:12px;margin-left:4px}
+ #module:not([hidden]){gap:12px}
+ .viewMetrics,.metrics,.masterDetail,.statCharts,.reportLayout,#module .cards{gap:8px}
+ .viewMetrics article,.metrics article,#module .catalogCard{padding:12px;gap:4px}
+ #module .viewMetrics h3,#module .metrics h3{font-size:12px;line-height:16px}
+ .viewMetrics strong,.metrics strong{font:600 16px/22px var(--mono)}
+ .viewMetrics small,.metrics small{font-size:11px;line-height:15px}
+ .viewMetrics article{min-height:78px}
+ .statCharts,#module.settingsGrid:not([hidden]),body[data-view=hub] #module>.cards,#module .viewDialog .fields{grid-template-columns:minmax(0,1fr)}
+ body[data-view=category] #module>.cards,body[data-view=monitoring] .reportResults>.cards:first-child,#module>form.fields{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .masterDetail section+section:not(:empty){order:-1}
+ body[data-view=group] .masterDetail section+section:not(:empty){order:0}
+ .metrics article:nth-child(n+5){display:block}
+ body:is([data-view=dashboard],[data-view=monitoring],[data-view=receipt_long]) #actions{grid-column:1/-1;justify-content:space-between}
+ body[data-view=dashboard] #actions input,body[data-view=dashboard] #actions select{max-width:36%;font-size:11px;padding:3px}
+ body[data-view=monitoring] .modePills{display:flex;width:100%}
+ body[data-view=monitoring] .modePills button{flex:1;padding-inline:3px}
+ #module .catalogCard button{position:static;margin-top:4px}
+ .catalogCard p:last-of-type{padding-right:0}
+ #module .catalogCard strong{font-size:14px}
+ .reportLayout .cards strong{font-size:12px}
+ #module .reportLayout .cards article{padding:5px}
+ .reportLayout .row{flex-wrap:wrap}
+}
+
+.budgetClinics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.budgetClinics .pill{margin-left:auto}
+.budgetClinics .panelHeading{font:500 13px/18px var(--mono);margin-top:12px}
+.budgetClinics progress{display:block;width:100%;height:16px;margin:6px 0}
+.budgetClinics p{border-top:1px solid var(--line);padding-top:8px;font-size:12px}
+body[data-view=autorenew] .sheetBar{margin:0;justify-content:start}
+body[data-view=autorenew] .sheetBar small{margin-left:auto}
+#module .masterDetail .scroll{overflow:auto}
+#module .masterDetail tr:hover{background:#f6f8fb}
+#module .reportResults>.cards.reportMetrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin-bottom:16px}
+#module .reportResults>.cards.reportMetrics strong{display:block;font:700 22px/30px var(--mono);margin-top:8px}
+body[data-view=summarize] #module .reportResults>.cards.reportMetrics{grid-template-columns:repeat(3,minmax(0,1fr))}
+body[data-view=summarize] #module .reportResults>.cards.reportMetrics strong{font-size:16px}
+@media(min-width:851px){
+ body:is([data-view=receipt_long],[data-view=history],[data-view=monitoring]) #module>form.fields{grid-template-columns:repeat(7,minmax(0,1fr));padding:12px;gap:8px}
+ #module>form.fields label{font-size:12px;line-height:15px}
+ #module>form.fields :is(input:not([type=checkbox]),select,button){min-height:32px;font-size:12px;padding:5px 6px;margin:0}
+ body[data-view=history] #module>form.fields{grid-template-columns:1fr 1.6fr 1.6fr 1fr 1fr 1fr .8fr}
+ .settingsGrid section:last-child{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+ .settingsGrid section:last-child h3{grid-column:1/-1}
+ .settingsGrid section:last-child .setting{display:grid;gap:6px;padding:0;border:none}
+ body[data-view=group] .masterDetail>section:last-child table,body[data-view=group] .masterDetail>section:last-child tbody{display:block}
+ body[data-view=group] .masterDetail>section:last-child thead{display:none}
+ body[data-view=group] .masterDetail>section:last-child tr{display:flex;flex-wrap:wrap;border-bottom:1px solid var(--line);padding-block:8px}
+ body[data-view=group] #module .masterDetail>section:last-child td{border:none;font-size:12px;padding:4px}
+ body[data-view=group] .masterDetail>section:last-child td:first-child{width:100%;font-weight:600}
+}
+@media(max-width:850px){
+ body:not([data-view=table_chart]) header #alerts{display:none}
+ #selectors.expanded{flex-wrap:wrap}
+ #selectors.expanded #mobileAlerts{flex:none;width:auto}
+ header h1{font-size:15px;white-space:nowrap}
+ header{gap:4px}
+ #module .reportResults>.cards.reportMetrics{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:10px}
+ #module .reportResults>.cards.reportMetrics article{padding:10px}
+ #module .reportResults>.cards.reportMetrics strong{font-size:16px;line-height:20px}
+ body[data-view=summarize] #module .reportResults>.cards.reportMetrics strong{font-size:12px}
+ .budgetClinics{grid-template-columns:minmax(0,1fr);gap:8px}
+ .budgetClinics .row{gap:5px}
+ .budgetClinics article{padding:12px}
+ .budgetClinics .panelHeading{margin-top:5px}
+ #module .budgetClinics h3{font-size:14px}
+ .viewMetrics article{gap:3px;min-height:75px;padding:10px}
+ .viewMetrics small{line-height:13px}
+ #module>form.fields{padding:8px;gap:6px}
+ #module>form.fields label{font-size:11px;line-height:14px;gap:2px}
+ #module>form.fields :is(input:not([type=checkbox]),select,button){min-height:31px;font-size:12px;padding:4px;margin:0}
+ .viewMetrics strong{font-size:15px}
+
+}
+
+.viewMetrics strong{margin:0}
+.viewMetrics article{gap:4px;min-height:106px}
+.viewMetrics strong{overflow-wrap:anywhere}
+body[data-view=hub] .viewMetrics strong{font-size:18px;overflow-wrap:anywhere}
+#module .viewMetrics h3{margin:0}
+body[data-view=hub] #module>.cards article{min-height:189px}
+body[data-view=hub] #module>.cards h3{margin-bottom:12px}
+@media(min-width:851px){
+ body[data-view=hub] .viewMetrics article{min-height:122px}
+ body[data-view=dashboard] .titleRow,body[data-view=summarize] .titleRow{margin-bottom:24px}
+ .dashboard .metrics{row-gap:24px}
+ .dashboard .metrics article:nth-child(-n+4){min-height:114px}
+ .dashboard .metrics article:nth-child(n+5) strong{font-size:18px;line-height:24px}
+ .dashboard .metrics article:nth-child(n+5){min-height:108px}
+ .dashboard .metrics strong{margin:6px 0}
+ #module.dashboard:not([hidden]){gap:24px}
+ .dashboard .plots section{min-height:274px}
+ .budgetClinics article{min-height:191px;display:grid;align-content:center;gap:6px}
+ body[data-view=domain] #module>.cards article{min-height:129px}
+ #module .catalogCard .badge{margin:0}
+ body[data-view=category] #module>.cards article{min-height:152px}
+ body[data-view=category] #module>.cards strong{margin-top:4px}
+ body:is([data-view=history],[data-view=monitoring]) #module>form.fields{min-height:58px;align-items:center}
+ body:is([data-view=history],[data-view=monitoring],[data-view=receipt_long]) #module>form.fields label:not(:has(input[type=checkbox])){font-size:0;line-height:0;gap:0}
+ #module .reportResults>.cards.reportMetrics article{min-height:124px}
+ body[data-view=summarize] #module .reportResults>.cards.reportMetrics article{min-height:auto}
+ #module .statCharts article,#module .statCharts section{min-height:290px}
+ .statCharts .lineplot{margin-top:22px}
+ .masterDetail,body[data-view=mail] #module>.split{grid-template-columns:minmax(0,calc(66.6667% - 5.333px)) minmax(0,1fr)}
+ .reportLayout{grid-template-columns:minmax(0,calc(41.6667% - 9.333px)) minmax(0,1fr)}
+}
+@media(max-width:850px){
+ .titleRow #message{display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;max-width:100%}
+ .titleRow>div:first-child{min-width:0;max-width:100%}
+ .viewMetrics article{min-height:66px;gap:4px;padding:10px 12px}
+ .viewMetrics strong{line-height:20px}
+ body:is([data-view=hub],[data-view=history],[data-view=account_balance_wallet],[data-view=autorenew]) .viewMetrics small{display:none}
+ body[data-view=hub] .viewMetrics strong{font-size:14px}
+ body[data-view=hub] #module>.cards article{min-height:94px;padding:12px}
+ body[data-view=domain] #module>.cards article{min-height:112px}
+ body[data-view=dashboard] #module .metrics{row-gap:10px}
+ .metrics strong{margin:4px 0}
+ body[data-view=dashboard] .metricLine{min-height:22px}
+ body[data-view=table_chart] .titleRow{margin-bottom:12px}
+ body[data-view=table_chart] .sheetBar{margin-bottom:12px}
+ body[data-view=table_chart] #summary{margin-bottom:12px}
+ body[data-view=table_chart] .clinicPills{padding:0}
+ body[data-view=table_chart] .clinicPills button{min-height:26px}
+ body[data-view=table_chart] .dateNav button{min-height:28px}
+ body[data-view=table_chart] #actions button{min-height:36px}
+ #module .masterDetail section>h3{font-size:16px}
+ #module .masterDetail .setting{padding:6px 0}
+ body[data-view=history] #module form.fields{grid-template-columns:repeat(2,minmax(0,1fr))}
+ body[data-view=monitoring] #module .reportResults>.reportMetrics{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #module .catalogCard button{position:absolute;right:5px;bottom:5px;padding:3px;font-size:0;gap:0;border:0}
+ #module .catalogCard button:before{width:16px;height:16px}
+ #module .catalogCard p:last-of-type{padding-right:21px}
+ #module .catalogCard h3{margin:4px 0}
+ #module .catalogCard strong{margin-top:2px}
+}
+
+.auditToggle,.statToggle{display:none}
+@media(max-width:700px){
+ header{padding-inline:12px;gap:8px}
+ header h1{padding-left:0;font-size:16px;min-width:0;overflow:hidden;text-overflow:ellipsis}
+ body[data-view=group] header h1{font-size:0}
+ body[data-view=group] header h1:before{content:"Usuarios";font-size:16px}
+ #sheetNav button{min-height:55px}
+ #sheetNav button[aria-current]{background:transparent}
+ .daySwitch input{width:84px;min-height:28px;height:28px}
+ .daySwitch button{width:26px}
+ .clinicPills button{padding-inline:10px}
+ #daily tbody tr{padding-top:11px;padding-bottom:11px}
+ #daily tbody td:nth-child(n+3):nth-child(-n+5){padding-block:6px}
+ .auditToggle,.statToggle{display:flex}
+ body[data-view=history] #module form.fields:not(.showFilters){display:none}
+ body[data-view=history] #module .masterDetail>section:last-child{padding:12px}
+ body[data-view=history] .masterDetail>section:last-child h3{margin:0;padding:2px 0;border:0;font-size:14px}
+ body[data-view=history] .masterDetail>section:last-child p{margin:2px 0;font-size:12px;line-height:16px}
+ body[data-view=monitoring] #module>form.fields:not(.showFilters)>label:not(:has([name=category])){display:none}
+ body[data-view=monitoring] #module>form.fields:not(.showFilters){background:transparent;padding:0;border:none;margin:0}
+ body[data-view=monitoring] #module>form.fields:not(.showFilters) label{font-size:0;gap:0;line-height:0}
+ body[data-view=monitoring] .titleRow{margin-bottom:8px}
+ body[data-view=monitoring] .reportResults{gap:0}
+ body[data-view=monitoring] #module .statCharts{margin-top:0}
+ body[data-view=monitoring] #module .reportResults>.cards.reportMetrics{margin-bottom:12px}
+ body[data-view=monitoring] #module .reportMetrics article{min-height:90px}
+ body[data-view=monitoring] #module .statCharts section{padding:12px}
+ body[data-view=monitoring] .statCharts article{min-height:180px}
+ .masterDetail .responsiveTable td{padding:4px 0}
+}
+
+.budgetFilter{display:flex;flex-wrap:wrap;margin-bottom:14px}
+.budgetFilter label{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.budgetFilter select{max-width:100%}
+#module .budgetClinics article>button{margin-top:10px;justify-self:start}
+body[data-view=account_balance_wallet] .masterDetail section+section:not(:empty){order:0}

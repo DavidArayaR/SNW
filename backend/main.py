@@ -133,8 +133,7 @@ app = FastAPI(
     redoc_url=None,
     openapi_url=None,
 )
-from snw.reportes import clinimetrics, costos as costos_wa
-from routes import clinimetrics as rutas_cm
+from snw.reportes import costos as costos_wa
 from snw.reportes.service_pricing import clasificar_entregas_servicio, validar_periodos
 app.include_router(whatsapp_router)
 
@@ -10566,7 +10565,7 @@ def _ajustar_rendimiento():
 
 async def _tareas_rol(rol):
     if rol == "interno":
-        tareas = [clinimetrics.loop(sys.modules[__name__]), _loop_retencion_datos(), sincronizar_estados.loop_diario(), prepago.loop_recordatorios(),
+        tareas = [_loop_retencion_datos(), sincronizar_estados.loop_diario(), prepago.loop_recordatorios(),
                   _loop_ventanas_consulta(), _loop_supresion()]
     elif rol == "envios":
         tareas = [_loop_programados(), _loop_reagendar(), cola.loop(sys.modules[__name__])]
@@ -13709,8 +13708,12 @@ for registrar in (
 ):
     app.include_router(registrar(globals()))
 
-app.include_router(rutas_cm.registrar(solo_dev))
 app.include_router(rutas_prepago.registrar(solo_admin, solo_dev))
+# Uvicorn también puede iniciarse desde backend/ en lugar de la raíz.
+if str(BASE_DIR) not in sys.path:
+    sys.path.insert(0, str(BASE_DIR))
+from Clinimetrics import montar
+montar(app)
 app.mount("/", StaticFiles(directory=FRONTEND_DIR, html=True), name="static")
 
 

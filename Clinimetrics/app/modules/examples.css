@@ -1,0 +1,21 @@
+#examplesLink{display:flex;align-items:center;gap:9px;margin:6px 10px;padding:9px;border:1px solid #376072;border-radius:6px;color:#c9e5f9;text-decoration:none;font-size:13px}
+#examplesLink:hover{background:#1b495b;color:white}
+#examplesBar{display:flex;justify-content:center;align-items:center;flex-wrap:wrap;gap:12px;background:#493416;color:#ffdd9b;padding:6px 10px;font-size:13px}
+#examplesBar select{width:auto;min-height:30px;padding:3px 8px}
+#examplesBar a{color:white;font-weight:600}
+.examples .settingsGrid .viewTable{grid-column:1/-1;display:block}
+.examples.compact .settingsGrid td{padding-block:4px}
+.examples #connection{background:#fef3c7;color:#783d08}
+.examples #module .scroll{scrollbar-gutter:stable}
+.examples .viewTable th{white-space:normal}
+.examples .cards article{min-width:0}
+@media(min-width:851px){
+ .narrow #examplesLink{font-size:0;gap:0;justify-content:center}
+ .examples .scroll:not(.lineplot){max-height:65vh;overflow:auto}
+ .examples .scroll th{position:sticky;top:0;z-index:2}
+ .examples #daily tfoot td{position:sticky;bottom:0;z-index:1}
+}
+@media(max-width:700px){
+ #examplesBar{gap:5px 10px;font-size:12px}
+ #examplesBar strong{width:100%;text-align:center}
+}

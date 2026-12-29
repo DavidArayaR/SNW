@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none">
+  <title>CliniMetrics</title>
+  <rect width="48" height="48" rx="11" fill="#115CA0"/>
+  <path fill="#fff" d="M14 7h8v8h8v8h-8v8h-8v-8H6v-8h8z"/>
+  <g stroke-linecap="round" stroke-linejoin="round">
+    <path d="m8 39 12-12 7 6 13-15m-9 0h9v9" stroke="#115CA0" stroke-width="8"/>
+    <path d="m8 39 12-12 7 6 13-15m-9 0h9v9" stroke="#56F1CF" stroke-width="4"/>
+  </g>
+</svg>
