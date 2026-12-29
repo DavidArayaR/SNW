@@ -1,0 +1,5 @@
+# Incluir una vez dentro de http {}, fuera de server {}.
+map $http_upgrade $cf_connection {
+    default upgrade;
+    ''      close;
+}

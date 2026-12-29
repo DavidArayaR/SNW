@@ -217,7 +217,11 @@
   const extras = ES_PRIV ? pintarEnlace({
     pagina: "extras", href: "extras.html", icono: "fa-toolbox", texto: "Extras",
   }, true) : "";
-  const items = itemsBase + bloqueAdmin + extras;
+  // CliniMetrics comprueba su propia sesión y sus permisos financieros.
+  const finanzas = pintarEnlace({
+    pagina: "clinimetrics", href: "/clinimetrics/", icono: "fa-coins", texto: "CliniMetrics",
+  }, true);
+  const items = itemsBase + bloqueAdmin + finanzas + extras;
 
   const sidebar = document.getElementById("sidebar");
   if (sidebar) {
